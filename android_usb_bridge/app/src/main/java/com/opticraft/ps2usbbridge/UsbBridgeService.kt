@@ -47,8 +47,11 @@ class UsbBridgeService : Service() {
     private val running = AtomicBoolean(false)
     private val pool = Executors.newCachedThreadPool()
 
+    private data class TcpTarget(val host: String, val port: Int, var firstByteChecked: Boolean = false)
     private val tcpSockets = ConcurrentHashMap<Int, Socket>()
+    private val tcpTargets = ConcurrentHashMap<Int, TcpTarget>()
     private val udpSockets = ConcurrentHashMap<Int, DatagramSocket>()
+    private val nettyBridges = ConcurrentHashMap<Int, Netty189PlayBridge>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -102,7 +105,8 @@ class UsbBridgeService : Service() {
     }
 
     private fun readUsbLoop() {
-        val buf = ByteArray(1536)
+        val buf = ByteArray(2048)
+        val accum = java.io.ByteArrayOutputStream()
         try {
             while (running.get()) {
                 val input = usbIn ?: break
@@ -111,14 +115,28 @@ class UsbBridgeService : Service() {
                 if (n == 0) continue
                 txBytes.addAndGet(n.toLong())
 
+                accum.write(buf, 0, n)
+                val data = accum.toByteArray()
                 var offset = 0
-                while (offset + BridgeProtocol.HEADER_SIZE <= n) {
-                    val frame = BridgeProtocol.decodeHeader(buf, offset) ?: break
+                while (offset + BridgeProtocol.HEADER_SIZE <= data.size) {
+                    if (data[offset] != 0x43.toByte() || data[offset + 1] != 0x4F.toByte()) {
+                        offset++
+                        continue
+                    }
+                    val frame = BridgeProtocol.decodeHeader(data, offset)
+                    if (frame == null) {
+                        offset++
+                        continue
+                    }
                     val total = BridgeProtocol.HEADER_SIZE + frame.payload.size
-                    if (offset + total > n) break
-                    System.arraycopy(buf, offset + BridgeProtocol.HEADER_SIZE, frame.payload, 0, frame.payload.size)
+                    if (offset + total > data.size) break
+                    System.arraycopy(data, offset + BridgeProtocol.HEADER_SIZE, frame.payload, 0, frame.payload.size)
                     handlePs2Frame(frame)
                     offset += total
+                }
+                accum.reset()
+                if (offset < data.size) {
+                    accum.write(data, offset, data.size - offset)
                 }
             }
         } catch (_: IOException) {
@@ -148,10 +166,72 @@ class UsbBridgeService : Service() {
                 pool.execute { openUdp(frame.socketId, req.host, req.port) }
             }
             BridgeProtocol.CMD_DATA -> {
-                tcpSockets[frame.socketId]?.let { sock ->
+                nettyBridges[frame.socketId]?.let { nb ->
+                    nb.feedFromPs2(frame.payload)
+                    return
+                }
+                val target = tcpTargets[frame.socketId]
+                val sock = tcpSockets[frame.socketId]
+                if (sock != null && target != null && !target.firstByteChecked && frame.payload.isNotEmpty()) {
+                    target.firstByteChecked = true
+                    if (frame.payload[0] == 0x02.toByte()) {
+                        val copy = frame.payload.copyOf()
+                        pool.execute {
+                            if (Netty189Ping.tryPingAs125Reply(target.host, target.port, 3000) != null) {
+                                try { sock.close() } catch (_: IOException) {}
+                                tcpSockets.remove(frame.socketId)
+                                val b = Netty189PlayBridge(
+                                    frame.socketId, target.host, target.port,
+                                    sendToPs2 = { data ->
+                                        var off = 0
+                                        while (off < data.size) {
+                                            val end = minOf(off + 512, data.size)
+                                            sendFrame(BridgeProtocol.CMD_DATA, frame.socketId, data.copyOfRange(off, end))
+                                            off = end
+                                        }
+                                    },
+                                    onClosed = {
+                                        nettyBridges.remove(frame.socketId)
+                                        tcpTargets.remove(frame.socketId)
+                                        updateSocketCount()
+                                        sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId)
+                                    }
+                                )
+                                nettyBridges[frame.socketId] = b
+                                updateSocketCount()
+                                b.start(copy)
+                            } else {
+                                try { sock.getOutputStream().write(copy); sock.getOutputStream().flush() }
+                                catch (_: IOException) { closeSocket(frame.socketId); sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId) }
+                            }
+                        }
+                        return
+                    }
+                    if (frame.payload[0] == 0xFE.toByte()) {
+                        val payloadCopy = frame.payload.copyOf()
+                        pool.execute {
+                            val nettyReply = Netty189Ping.tryPingAs125Reply(target.host, target.port)
+                            if (nettyReply != null) {
+                                sendFrame(BridgeProtocol.CMD_DATA, frame.socketId, nettyReply)
+                                closeSocket(frame.socketId)
+                                sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId)
+                            } else {
+                                try {
+                                    sock.getOutputStream().write(payloadCopy)
+                                    sock.getOutputStream().flush()
+                                } catch (_: IOException) {
+                                    closeSocket(frame.socketId)
+                                    sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId)
+                                }
+                            }
+                        }
+                        return
+                    }
+                }
+                sock?.let { sOut ->
                     try {
-                        sock.getOutputStream().write(frame.payload)
-                        sock.getOutputStream().flush()
+                        sOut.getOutputStream().write(frame.payload)
+                        sOut.getOutputStream().flush()
                     } catch (_: IOException) {
                         closeSocket(frame.socketId)
                         sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId)
@@ -177,12 +257,13 @@ class UsbBridgeService : Service() {
         try {
             val socket = Socket()
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(host, port), 8000)
+            socket.connect(InetSocketAddress(host, port), 12000)
             tcpSockets[socketId] = socket
+            tcpTargets[socketId] = TcpTarget(host, port)
             updateSocketCount()
             sendFrame(BridgeProtocol.CMD_CONNECT_OK, socketId)
 
-            val rx = ByteArray(BridgeProtocol.MAX_PAYLOAD_SIZE)
+            val rx = ByteArray(512)
             val stream = socket.getInputStream()
             while (running.get() && !socket.isClosed) {
                 val n = stream.read(rx)
@@ -206,7 +287,7 @@ class UsbBridgeService : Service() {
             updateSocketCount()
             sendFrame(BridgeProtocol.CMD_CONNECT_OK, socketId)
 
-            val rx = ByteArray(BridgeProtocol.MAX_PAYLOAD_SIZE)
+            val rx = ByteArray(512)
             val pkt = DatagramPacket(rx, rx.size)
             while (running.get() && !ds.isClosed) {
                 ds.receive(pkt)
@@ -237,13 +318,15 @@ class UsbBridgeService : Service() {
     }
 
     private fun closeSocket(socketId: Int) {
+        nettyBridges.remove(socketId)?.close()
+        tcpTargets.remove(socketId)
         tcpSockets.remove(socketId)?.let { try { it.close() } catch (_: IOException) {} }
         udpSockets.remove(socketId)?.let { it.close() }
         updateSocketCount()
     }
 
     private fun updateSocketCount() {
-        activeSockets.set(tcpSockets.size + udpSockets.size)
+        activeSockets.set(tcpSockets.size + udpSockets.size + nettyBridges.size)
     }
 
     private fun stopBridge() {

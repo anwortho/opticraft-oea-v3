@@ -37,7 +37,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="نصائح لجميع هواتف أندرويد (خاصة الأجهزة الضعيفة):\n• اختر وضع USB: نقل الملفات (File transfer).\n• إذا لم يعمل الاتصال تلقائياً، فعّل تصحيح أخطاء USB (USB debugging) مع إبقاء Wait for debugger مطفأ.\n• من إعدادات التطبيق اختر (موفّر البطارية → بلا قيود)."
+        android:text="نصائح لجميع هواتف أندرويد (خاصة الأجهزة الضعيفة):\n• اختر وضع USB: نقل الملفات (File transfer).\n• إذا لم يعمل الاتصال تلقائياً، فعّل تصحيح أخطاء USB (USB debugging) من خيارات المطوّر (مع إبقاء خيار انتظار المصحّح Wait for debugger مطفأ).\n• من إعدادات التطبيق اختر (موفّر البطارية → بلا قيود) حتى لا يُغلق الجسر في الخلفية."
         android:textSize="13sp"
         android:gravity="center"
         android:layout_marginTop="28dp" />

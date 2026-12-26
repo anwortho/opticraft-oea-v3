@@ -57,7 +57,7 @@ jobs:
         run: |
           export PS2DEV=/usr/local/ps2dev PS2SDK=/usr/local/ps2dev/ps2sdk
           export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PATH"
-          cmake --preset ${{ matrix.preset }} -G "Unix Makefiles" -S . -B build-${{ matrix.mode }}
+          cmake --preset ${{ matrix.preset }} -G "Unix Makefiles" -S . -B build-${{ matrix.mode }} -DCMAKE_MAKE_PROGRAM="$(command -v make)" -DPS2DEV=/usr/local/ps2dev -DPS2SDK=/usr/local/ps2dev/ps2sdk
           cmake --build build-${{ matrix.mode }} --target OptiCraft -j2
       - name: Stage output files
         run: |
