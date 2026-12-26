@@ -1,62 +1,177 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="24dp"
-    android:gravity="center_horizontal"
-    android:layoutDirection="rtl">
+    android:background="#0F172A">
 
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="OptiCraft PS2 USB Bridge"
-        android:textColor="#00C896"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        android:gravity="center"
-        android:layout_marginTop="24dp" />
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:layoutDirection="rtl">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="OEA v2.0 — يدعم: 1.2.5 (pre-Netty) + 1.8.9 (Netty)"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:gravity="center"
-        android:layout_marginTop="8dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="OEA v2.2 — OptiCraft PS2 Bridge"
+            android:textColor="#38BDF8"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:layout_marginTop="8dp" />
 
-    <TextView
-        android:id="@+id/tvStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="في انتظار توصيل كابل USB بالبلاي ستيشن 2..."
-        android:textSize="16sp"
-        android:gravity="center"
-        android:layout_marginTop="20dp" />
+        <TextView
+            android:id="@+id/tvBadge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="يدعم: 1.2.5 (مباشر) + 1.8.9 (مترجم مع اللاعبين)"
+            android:textColor="#94A3B8"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:layout_marginTop="2dp" />
 
-    <TextView
-        android:id="@+id/tvStats"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="الاتصالات النشطة: 0 | الإرسال: 0 B | الاستقبال: 0 B"
-        android:textSize="14sp"
-        android:gravity="center"
-        android:layout_marginTop="16dp" />
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="في انتظار توصيل كابل USB بـ PS2..."
+            android:textColor="#F8FAFC"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:background="#1E293B"
+            android:padding="12dp"
+            android:layout_marginTop="12dp" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="نصائح لجميع هواتف أندرويد (خاصة الأجهزة الضعيفة):\n• اختر وضع USB: نقل الملفات (File transfer).\n• إذا لم يعمل الاتصال تلقائياً، فعّل تصحيح أخطاء USB (USB debugging) من خيارات المطوّر (مع إبقاء خيار انتظار المصحّح Wait for debugger مطفأ).\n• من إعدادات التطبيق اختر (موفّر البطارية → بلا قيود) حتى لا يُغلق الجسر في الخلفية."
-        android:textSize="13sp"
-        android:gravity="center"
-        android:layout_marginTop="28dp" />
+        <TextView
+            android:id="@+id/tvStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="الاتصالات: 0 | إرسال: 0 KB | استقبال: 0 KB\nحزم مترجمة: 0 | رام الهاتف الحر: -- MB"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp"
+            android:gravity="center"
+            android:background="#1E293B"
+            android:padding="10dp"
+            android:layout_marginTop="8dp" />
 
-    <Button
-        android:id="@+id/btnDisconnect"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="إيقاف الجسر"
-        android:layout_marginTop="24dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="وضع البروتوكول:"
+            android:textColor="#94A3B8"
+            android:textSize="13sp"
+            android:layout_marginTop="14dp" />
 
-</LinearLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <Button
+                android:id="@+id/btnModeAuto"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="تلقائي"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnMode125"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="1.2.5 فقط"
+                android:textSize="12sp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp" />
+
+            <Button
+                android:id="@+id/btnMode189"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="1.8.9 فقط"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnToggleEntities"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="اللاعبون والكيانات (1.8.9): مفعّل"
+            android:textSize="13sp"
+            android:layout_marginTop="10dp" />
+
+        <Button
+            android:id="@+id/btnToggleLowRam"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="وضع توفير الرام (PS2 Slim): متوقف"
+            android:textSize="13sp"
+            android:layout_marginTop="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnClearCache"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="مسح ذاكرة السيرفرات"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnResetStats"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="تصفير العدادات"
+                android:textSize="12sp"
+                android:layout_marginStart="6dp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="سجل الأحداث المباشر (لتشخيص اللاق والتجمد):"
+            android:textColor="#94A3B8"
+            android:textSize="12sp"
+            android:layout_marginTop="14dp" />
+
+        <TextView
+            android:id="@+id/tvLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="لا توجد أحداث بعد..."
+            android:textColor="#A7F3D0"
+            android:textSize="11sp"
+            android:fontFamily="monospace"
+            android:background="#020617"
+            android:padding="10dp"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="نصائح لجميع هواتف أندرويد (خاصة الأجهزة الضعيفة):\n• وضع USB: نقل الملفات (File transfer).\n• فعّل تصحيح أخطاء USB مع إبقاء Wait for debugger مطفأ.\n• موفّر البطارية → بلا قيود."
+            android:textColor="#94A3B8"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:layout_marginTop="12dp" />
+
+        <Button
+            android:id="@+id/btnDisconnect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="إيقاف الجسر"
+            android:layout_marginTop="10dp" />
+
+    </LinearLayout>
+</ScrollView>

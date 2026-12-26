@@ -38,6 +38,7 @@ class Netty189PlayBridge(
 
     private val c2sBuf = ByteArrayOutputStream(2048)
     private val c2sLock = Any()
+    private val uuidToName = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile private var compressionThreshold = -1
     @Volatile private var state = 0 // 0=expect 0x02 hs, 1=expect 0x01 login, 2=play
@@ -218,9 +219,13 @@ class Netty189PlayBridge(
                 inp.readInt() // user eid
                 val target = inp.readInt()
                 val left = inp.readBoolean()
-                send189(0x02) {
-                    writeVarInt(it, target)
-                    writeVarInt(it, if (left) 1 else 0)
+                if (target > 0) {
+                    UsbBridgeService.translatedPackets.incrementAndGet()
+                    UsbBridgeService.addLog(if (left) "ضرب كائن #$target" else "تفاعل مع كائن #$target")
+                    send189(0x02) {
+                        writeVarInt(it, target)
+                        writeVarInt(it, if (left) 1 else 0)
+                    }
                 }
             }
             0x0A -> { // Flying
@@ -476,10 +481,134 @@ class Netty189PlayBridge(
             0x0B -> { // Animation
                 val animEid = readVarInt(r)
                 val anim = r.readUnsignedByte()
-                val out = ByteArrayOutputStream(6)
-                val d = DataOutputStream(out)
-                d.writeByte(0x12); d.writeInt(animEid); d.writeByte(anim)
-                sendToPs2(out.toByteArray())
+                if (animEid > 0 && anim in 1..5) {
+                    val out = ByteArrayOutputStream(6)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x12); d.writeInt(animEid); d.writeByte(anim)
+                    sendToPs2(out.toByteArray())
+                }
+            }
+            0x0C -> { // Spawn Player -> 1.2.5 Named Entity Spawn (0x14)
+                if (UsbBridgeService.translateEntities.get()) {
+                    val peid = readVarInt(r)
+                    val uuid = readUuidHex(r)
+                    val x = r.readInt(); val y = r.readInt(); val z = r.readInt()
+                    val yaw = r.readByte(); val pitch = r.readByte()
+                    val held = r.readShort().toInt()
+                    val name = (uuidToName[uuid] ?: "Player$peid").take(16)
+                    val out = ByteArrayOutputStream()
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x14)
+                    d.writeInt(peid)
+                    writeStr125(d, name)
+                    d.writeInt(x); d.writeInt(y); d.writeInt(z)
+                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
+                    d.writeShort(if (held > 0) held else 0)
+                    sendToPs2(out.toByteArray())
+                    UsbBridgeService.translatedPackets.incrementAndGet()
+                    UsbBridgeService.addLog("ظهور لاعب: $name")
+                }
+            }
+            0x0F -> { // Spawn Mob -> 1.2.5 Mob Spawn (0x18)
+                if (UsbBridgeService.translateEntities.get() && !UsbBridgeService.lowRamMode.get()) {
+                    val meid = readVarInt(r)
+                    val mtype = r.readUnsignedByte()
+                    val x = r.readInt(); val y = r.readInt(); val z = r.readInt()
+                    val yaw = r.readByte(); val pitch = r.readByte(); val headYaw = r.readByte()
+                    val out = ByteArrayOutputStream(22)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x18)
+                    d.writeInt(meid)
+                    d.writeByte(mtype)
+                    d.writeInt(x); d.writeInt(y); d.writeInt(z)
+                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt()); d.writeByte(headYaw.toInt())
+                    d.writeByte(0x7F) // end-of-metadata sentinel
+                    sendToPs2(out.toByteArray())
+                    UsbBridgeService.translatedPackets.incrementAndGet()
+                }
+            }
+            0x13 -> { // Destroy Entities -> 1.2.5 Destroy Entity (0x1D)
+                if (UsbBridgeService.translateEntities.get()) {
+                    val count = readVarInt(r)
+                    for (i in 0 until minOf(count, 64)) {
+                        val deid = readVarInt(r)
+                        val out = ByteArrayOutputStream(5)
+                        val d = DataOutputStream(out)
+                        d.writeByte(0x1D); d.writeInt(deid)
+                        sendToPs2(out.toByteArray())
+                    }
+                    UsbBridgeService.translatedPackets.incrementAndGet()
+                }
+            }
+            0x15 -> { // Entity Relative Move -> 0x1F
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val dx = r.readByte(); val dy = r.readByte(); val dz = r.readByte()
+                    val out = ByteArrayOutputStream(8)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x1F); d.writeInt(eeid)
+                    d.writeByte(dx.toInt()); d.writeByte(dy.toInt()); d.writeByte(dz.toInt())
+                    sendToPs2(out.toByteArray())
+                }
+            }
+            0x16 -> { // Entity Look -> 0x20
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val yaw = r.readByte(); val pitch = r.readByte()
+                    val out = ByteArrayOutputStream(7)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x20); d.writeInt(eeid)
+                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
+                    sendToPs2(out.toByteArray())
+                }
+            }
+            0x17 -> { // Entity Look & Rel Move -> 0x21
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val dx = r.readByte(); val dy = r.readByte(); val dz = r.readByte()
+                    val yaw = r.readByte(); val pitch = r.readByte()
+                    val out = ByteArrayOutputStream(10)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x21); d.writeInt(eeid)
+                    d.writeByte(dx.toInt()); d.writeByte(dy.toInt()); d.writeByte(dz.toInt())
+                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
+                    sendToPs2(out.toByteArray())
+                }
+            }
+            0x18 -> { // Entity Teleport -> 0x22
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val x = r.readInt(); val y = r.readInt(); val z = r.readInt()
+                    val yaw = r.readByte(); val pitch = r.readByte()
+                    val out = ByteArrayOutputStream(19)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x22); d.writeInt(eeid)
+                    d.writeInt(x); d.writeInt(y); d.writeInt(z)
+                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
+                    sendToPs2(out.toByteArray())
+                }
+            }
+            0x19 -> { // Entity Head Look -> 0x23
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val head = r.readByte()
+                    val out = ByteArrayOutputStream(6)
+                    val d = DataOutputStream(out)
+                    d.writeByte(0x23); d.writeInt(eeid); d.writeByte(head.toInt())
+                    sendToPs2(out.toByteArray())
+                }
+            }
+            0x1A -> { // Entity Status (hurt/death flash) -> 0x26
+                if (UsbBridgeService.translateEntities.get()) {
+                    val seid = r.readInt()
+                    val st = r.readByte().toInt()
+                    if (st in 2..3) {
+                        val out = ByteArrayOutputStream(6)
+                        val d = DataOutputStream(out)
+                        d.writeByte(0x26); d.writeInt(seid); d.writeByte(st)
+                        sendToPs2(out.toByteArray())
+                    }
+                }
             }
             0x21 -> handleChunk189(r)
             0x22 -> { // Multi Block Change
@@ -623,16 +752,18 @@ class Netty189PlayBridge(
         md.writeInt(0)
         md.write(compressed)
         sendToPs2(mc.toByteArray())
+        UsbBridgeService.translatedPackets.incrementAndGet()
     }
 
     private fun handlePlayerList189(r: DataInputStream) {
         val action = readVarInt(r)
         val count = readVarInt(r)
         for (i in 0 until count) {
-            r.skipBytes(16) // uuid
+            val uuid = readUuidHex(r)
             when (action) {
                 0 -> {
                     val name = readStr189(r)
+                    uuidToName[uuid] = name
                     val nProps = readVarInt(r)
                     for (p in 0 until nProps) {
                         readStr189(r); readStr189(r)
@@ -648,13 +779,26 @@ class Netty189PlayBridge(
                 1, 2 -> readVarInt(r)
                 3 -> if (r.readBoolean()) readStr189(r)
                 4 -> {
+                    val name = uuidToName.remove(uuid) ?: "?"
                     val out = ByteArrayOutputStream()
                     val d = DataOutputStream(out)
-                    d.writeByte(0xC9); writeStr125(d, "?"); d.writeBoolean(false); d.writeShort(0)
+                    d.writeByte(0xC9); writeStr125(d, name.take(16)); d.writeBoolean(false); d.writeShort(0)
                     sendToPs2(out.toByteArray())
                 }
             }
         }
+    }
+
+    private fun readUuidHex(inp: DataInputStream): String {
+        val b = ByteArray(16)
+        inp.readFully(b)
+        val sb = StringBuilder(32)
+        for (x in b) {
+            val v = x.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }
+        return sb.toString()
     }
 
     private fun skipSlot125(inp: DataInputStream) {
@@ -668,6 +812,7 @@ class Netty189PlayBridge(
     }
 
     private fun sendKick(reason: String) {
+        UsbBridgeService.addLog("طرد/فصل: ${reason.take(40)}")
         sendToPs2(encode125StringPacket(0xFF, reason.take(100)))
     }
 
