@@ -438,9 +438,3 @@ void closeSocket(int socketId)
 } // namespace Ps2UsbAoaBridge
 
 #endif // PS2_PLATFORM && PS2_USB_AOA_BRIDGE
-
-extern "C" int mbedtls_hardware_poll(void *, unsigned char *out, size_t len, size_t *olen) {
-    if (out) for (size_t i = 0; i < len; ++i) out[i] = static_cast<unsigned char>((i * 37u + 19u) & 0xFFu);
-    if (olen) *olen = len;
-    return 0;
-}

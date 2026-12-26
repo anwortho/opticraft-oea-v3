@@ -6,11 +6,15 @@
 #include "platform/Log.h"
 #include "platform/Mutex.h"
 
+#ifdef PS2_USB_AOA_BRIDGE
+#include "ps2/network/Ps2UsbAoaBridge.h"
+#else
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -86,7 +90,7 @@ bool parseIopIpv4Literal(const std::string &text, in_addr &address)
     return true;
 }
 
-#else
+#elif !defined(PS2_USB_AOA_BRIDGE)
 constexpr int kSocketDontWait = MSG_DONTWAIT;
 #endif
 class Ps2Socket final : public Socket
@@ -114,6 +118,19 @@ public:
         sentBytes.store(0, std::memory_order_release);
         remoteAddress = host + ":" + std::to_string(port);
 
+#ifdef PS2_USB_AOA_BRIDGE
+        const int newFd = Ps2UsbAoaBridge::openSocket(false, host, static_cast<std::uint16_t>(port), 10000);
+        if (newFd < 0)
+        {
+            MC_LOG_WARN("network", "[PS2-USB-AOA] TCP connect failed -> %s:%d\n", host.c_str(), port);
+            return false;
+        }
+        fd.store(newFd, std::memory_order_release);
+        MC_LOG_INFO("network", "[PS2-USB-AOA] TCP connected to %s:%d (slot=%d)\n",
+                    host.c_str(), port, newFd);
+        McLog::flush();
+        return true;
+#else
         sockaddr_in target{};
 #ifdef PS2_REMOTE_DEBUG
         // ps2ips copies this 16-byte sockaddr verbatim to IOP lwIP.
@@ -168,6 +185,7 @@ public:
         McLog::flush();
         return true;
 #endif
+#endif
     }
 
     int read(char *buffer, int length) override
@@ -185,7 +203,15 @@ public:
             if (socketFd < 0)
                 return -1;
 
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+            const int count = Ps2UsbAoaBridge::recvData(socketFd, buffer, length, timeoutMs);
+            if (count > 0)
+            {
+                receivedBytes.fetch_add(static_cast<std::size_t>(count), std::memory_order_relaxed);
+                return count;
+            }
+            return count;
+#elif defined(PS2_REMOTE_DEBUG)
             const int count = ps2ipc_recv(socketFd, buffer, length, 0);
 #else
             const int count = static_cast<int>(::recv(socketFd, buffer,
@@ -199,7 +225,9 @@ public:
             }
             if (count == 0)
                 return 0;
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+            (void)socketFd;
+#elif defined(PS2_REMOTE_DEBUG)
             const int socketError = remoteSocketError(socketFd);
             if (socketError > 0)
             {
@@ -236,20 +264,32 @@ public:
             const int socketFd = fd.load(std::memory_order_acquire);
             if (socketFd < 0 || closing.load(std::memory_order_acquire))
                 return false;
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+            if (Ps2UsbAoaBridge::sendData(socketFd, buffer + offset, length - offset))
+            {
+                sentBytes.fetch_add(static_cast<std::size_t>(length - offset), std::memory_order_relaxed);
+                return true;
+            }
+            return false;
+#elif defined(PS2_REMOTE_DEBUG)
             const int count = ps2ipc_send(socketFd, buffer + offset, length - offset, 0);
 #else
             const int count = static_cast<int>(::send(socketFd, buffer + offset,
                                                       static_cast<std::size_t>(length - offset),
                                                       kSocketDontWait));
 #endif
+#ifndef PS2_USB_AOA_BRIDGE
             if (count > 0)
             {
                 sentBytes.fetch_add(static_cast<std::size_t>(count), std::memory_order_relaxed);
                 offset += count;
                 continue;
             }
-#ifdef PS2_REMOTE_DEBUG
+#endif
+#ifdef PS2_USB_AOA_BRIDGE
+            (void)socketFd;
+            return false;
+#elif defined(PS2_REMOTE_DEBUG)
             if (count < 0)
             {
                 const int socketError = remoteSocketError(socketFd);
@@ -291,6 +331,11 @@ public:
         // read() polls cooperatively, so marking the socket as closing is enough
         // to wake the reader without a synchronous lwIP shutdown() call.
         closing.store(true, std::memory_order_release);
+#ifdef PS2_USB_AOA_BRIDGE
+        const int socketFd = fd.load(std::memory_order_acquire);
+        if (socketFd >= 0)
+            Ps2UsbAoaBridge::interruptSocket(socketFd);
+#endif
     }
 
     void close() override
@@ -408,7 +453,9 @@ private:
         const int socketFd = fd.exchange(-1, std::memory_order_acq_rel);
         if (socketFd < 0)
             return;
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+        Ps2UsbAoaBridge::closeSocket(socketFd);
+#elif defined(PS2_REMOTE_DEBUG)
         (void)ps2ipc_disconnect(socketFd);
 #else
         ::close(socketFd);
@@ -532,6 +579,14 @@ public:
         if (host.empty() || port < 1 || port > 65535 || !Ps2Network::initialize())
             return false;
 
+#ifdef PS2_USB_AOA_BRIDGE
+        const int s = Ps2UsbAoaBridge::openSocket(true, host, static_cast<std::uint16_t>(port), 5000);
+        if (s < 0)
+            return false;
+        fd_.store(s, std::memory_order_release);
+        closing_.store(false, std::memory_order_release);
+        return true;
+#else
         sockaddr_in target{};
 #ifdef PS2_REMOTE_DEBUG
         target.sin_len = static_cast<unsigned char>(sizeof(target));
@@ -578,6 +633,7 @@ public:
         fd_.store(s, std::memory_order_release);
         closing_.store(false, std::memory_order_release);
         return true;
+#endif
     }
 
     int recvPacket(void *buffer, int maxLength) override
@@ -592,14 +648,17 @@ public:
             const int s = fd_.load(std::memory_order_acquire);
             if (s < 0 || closing_.load(std::memory_order_acquire))
                 return -1;
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+            const int r = Ps2UsbAoaBridge::recvData(s, static_cast<char *>(buffer), maxLength, timeoutMs > 0 ? timeoutMs : 50);
+            return r < 0 ? 0 : r;
+#elif defined(PS2_REMOTE_DEBUG)
             const int r = ps2ipc_recv(s, buffer, maxLength, 0);
 #else
             const int r = static_cast<int>(::recv(s, buffer, static_cast<std::size_t>(maxLength), kSocketDontWait));
 #endif
             if (r > 0)
                 return r;
-#ifndef PS2_REMOTE_DEBUG
+#if !defined(PS2_REMOTE_DEBUG) && !defined(PS2_USB_AOA_BRIDGE)
             if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
                 return -1;
 #endif
@@ -616,7 +675,9 @@ public:
         const int s = fd_.load(std::memory_order_acquire);
         if (s < 0 || closing_.load(std::memory_order_acquire))
             return false;
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+        return Ps2UsbAoaBridge::sendData(s, static_cast<const char *>(data), length);
+#elif defined(PS2_REMOTE_DEBUG)
         return ps2ipc_send(s, data, length, 0) == length;
 #else
         return static_cast<int>(::send(s, data, static_cast<std::size_t>(length), kSocketDontWait)) == length;
@@ -635,7 +696,9 @@ public:
         if (s >= 0)
         {
             fd_.store(-1, std::memory_order_release);
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+            Ps2UsbAoaBridge::closeSocket(s);
+#elif defined(PS2_REMOTE_DEBUG)
             ps2ipc_disconnect(s);
 #else
             ::close(s);

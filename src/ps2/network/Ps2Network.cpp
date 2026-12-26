@@ -9,6 +9,9 @@
 #include <delaythread.h>
 #include <kernel.h>
 
+#ifdef PS2_USB_AOA_BRIDGE
+#include "ps2/network/Ps2UsbAoaBridge.h"
+#else
 extern "C" {
 #ifdef PS2_REMOTE_DEBUG
 #include <ps2ips.h>
@@ -22,6 +25,7 @@ int ps2ipc_ps2ip_getconfig(char *netif_name, t_ip_info *ip_info);
 #include <ps2ip.h>
 #endif
 }
+#endif
 
 #include <atomic>
 #include <mutex>
@@ -55,7 +59,14 @@ bool startStackAndDhcp()
     if (s_stackInitialized)
         return true;
 
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+    if (!Ps2UsbAoaBridge::initialize())
+        return false;
+    s_stackInitialized = true;
+    MC_LOG_INFO("network", "[PS2] USB AOA bridge stack initialized\n");
+    McLog::flush();
+    return true;
+#elif defined(PS2_REMOTE_DEBUG)
     // ps2link already owns DEV9/SMAP and PS2IP-NM, but it does not load the
     // ps2ips RPC socket server. Load only that bridge module; reloading the
     // hardware/network stack would compete with ps2link and break remote I/O.
@@ -166,7 +177,7 @@ bool initialize()
     if (!startStackAndDhcp())
         return false;
 
-#ifndef PS2_REMOTE_DEBUG
+#if !defined(PS2_REMOTE_DEBUG) && !defined(PS2_USB_AOA_BRIDGE)
     // Leave DHCP alone while lwIP negotiates the lease. Repeated EE-side
     // ps2ip_getconfig()/NETMAN RPCs during this window have caused intermittent
     // IOP stalls on real hardware, including loss of PAD input. The network
@@ -176,7 +187,9 @@ bool initialize()
 #endif
 
     s_ready.store(true, std::memory_order_release);
-#ifdef PS2_REMOTE_DEBUG
+#ifdef PS2_USB_AOA_BRIDGE
+    MC_LOG_INFO("network", "[PS2] USB AOA bridge ready; enabling socket attempts\n");
+#elif defined(PS2_REMOTE_DEBUG)
     MC_LOG_INFO("network", "[PS2] ps2link shared network ready; enabling socket attempts\n");
 #else
     MC_LOG_INFO("network", "[PS2] DHCP grace period complete; enabling socket attempts\n");
