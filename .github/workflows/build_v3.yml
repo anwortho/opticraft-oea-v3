@@ -72,7 +72,7 @@ jobs:
       - name: Stage output files
         run: |
           mkdir -p out/data/irx
-          cp build-${{ matrix.mode }}/OptiCraft.elf out/OptiCraft.elf
+          cp bin/ps2/OptiCraft.elf out/OptiCraft.elf
           cp /usr/local/ps2dev/ps2sdk/iop/irx/audsrv.irx out/data/irx/ || true
           cp /usr/local/ps2dev/ps2sdk/iop/irx/usbd.irx out/data/irx/ || true
           if [ "${{ matrix.mode }}" = "usb-aoa" ]; then
