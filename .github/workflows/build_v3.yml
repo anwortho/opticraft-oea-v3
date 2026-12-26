@@ -60,7 +60,7 @@ jobs:
           AOA_FLAG=OFF
           [ "${{ matrix.mode }}" = "usb-aoa" ] && AOA_FLAG=ON
           cmake -G "Unix Makefiles" -S . -B build-${{ matrix.mode }} \
-            -DCMAKE_TOOLCHAIN_FILE=/usr/local/ps2dev/share/ps2dev.cmake \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/ps2_toolchain.cmake \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MAKE_PROGRAM="$(command -v make)" \
             -DPS2DEV=/usr/local/ps2dev \
