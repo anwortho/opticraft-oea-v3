@@ -1,0 +1,78 @@
+name: Build OptiCraft v3 (USB AOA + Ethernet + APK)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build Android OEA APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Debug APK
+        working-directory: android_usb_bridge
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-oea-apk
+          path: android_usb_bridge/app/build/outputs/apk/debug/app-debug.apk
+
+  build-ps2:
+    name: Build PS2 (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ps2dev/ps2dev:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: usb-aoa
+            preset: ps2-usb-aoa-release
+            artifact: ps2-usb-aoa-elf
+          - mode: ethernet
+            preset: ps2-ethernet-release
+            artifact: ps2-ethernet-elf
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps & submodules
+        run: |
+          apk add --no-cache git cmake make python3
+          git clone --depth 1 https://github.com/madler/zlib.git external/zlib
+          git clone --depth 1 https://github.com/nothings/stb.git external/stb
+          git clone --depth 1 --branch v3.6.2 --recurse-submodules --shallow-submodules https://github.com/Mbed-TLS/mbedtls.git external/mbedtls
+      - name: Build usb_aoa.irx (for usb-aoa mode)
+        if: matrix.mode == 'usb-aoa'
+        run: |
+          export PS2DEV=/usr/local/ps2dev PS2SDK=/usr/local/ps2dev/ps2sdk
+          export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PATH"
+          make -C ps2_aoa_irx clean all
+      - name: Configure & Build OptiCraft.elf
+        run: |
+          export PS2DEV=/usr/local/ps2dev PS2SDK=/usr/local/ps2dev/ps2sdk
+          export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PATH"
+          cmake --preset ${{ matrix.preset }} -G "Unix Makefiles" -S . -B build-${{ matrix.mode }}
+          cmake --build build-${{ matrix.mode }} --target OptiCraft -j2
+      - name: Stage output files
+        run: |
+          mkdir -p out/data/irx
+          cp build-${{ matrix.mode }}/OptiCraft.elf out/OptiCraft.elf
+          cp /usr/local/ps2dev/ps2sdk/iop/irx/audsrv.irx out/data/irx/ || true
+          cp /usr/local/ps2dev/ps2sdk/iop/irx/usbd.irx out/data/irx/ || true
+          if [ "${{ matrix.mode }}" = "usb-aoa" ]; then
+            cp ps2_aoa_irx/usb_aoa.irx out/data/irx/
+          else
+            cp /usr/local/ps2dev/ps2sdk/iop/irx/ps2dev9.irx out/data/irx/ || true
+            cp /usr/local/ps2dev/ps2sdk/iop/irx/netman.irx out/data/irx/ || true
+            cp /usr/local/ps2dev/ps2sdk/iop/irx/smap.irx out/data/irx/ || true
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: out/
