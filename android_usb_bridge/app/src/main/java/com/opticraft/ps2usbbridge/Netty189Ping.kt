@@ -1,30 +1,34 @@
 package com.opticraft.ps2usbbridge
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 
 /**
- * Lightweight 1.8.9 (Netty, protocol 47) server-list ping -> 1.2.5 (0xFF) reply.
- * Uses only Android built-in stdlib + org.json for minimal RAM on 1GB devices.
+ * Lightweight 1.8.9 (Netty, protocol 47) server list ping.
+ * Converts the JSON status response into a 1.2.5 (pre-Netty) 0xFF kick packet
+ * formatted as: "MOTD§online§max" (UTF-16BE).
  */
 object Netty189Ping {
 
-    fun tryPingAs125Reply(host: String, port: Int, timeoutMs: Int = 6000): ByteArray? {
+    fun ping(host: String, port: Int, timeoutMs: Int = 10000): ByteArray? {
         var sock: Socket? = null
         return try {
             sock = Socket()
             sock.tcpNoDelay = true
             sock.soTimeout = timeoutMs
             sock.connect(InetSocketAddress(host, port), timeoutMs)
-            val out = DataOutputStream(sock.getOutputStream())
-            val input = DataInputStream(sock.getInputStream())
 
-            // Handshake (id=0x00, proto=47, host, port, nextState=1)
+            val out = DataOutputStream(sock.getOutputStream())
+            val inp = DataInputStream(sock.getInputStream())
+
+            // Handshake (id=0x00, proto=47, host, port, nextState=1 status)
             val hs = ByteArrayOutputStream()
             writeVarInt(hs, 0x00)
             writeVarInt(hs, 47)
@@ -37,32 +41,36 @@ object Netty189Ping {
             // Status Request (id=0x00)
             sendPacket(out, byteArrayOf(0x00))
 
-            // Read Status Response
-            val pktLen = readVarInt(input)
-            if (pktLen <= 0 || pktLen > 65536) return null
-            val pktId = readVarInt(input)
-            if (pktId != 0x00) return null
-            val jsonLen = readVarInt(input)
-            if (jsonLen <= 0 || jsonLen > 65536) return null
-            val jsonBytes = ByteArray(jsonLen)
-            input.readFully(jsonBytes)
+            // Status Response (id=0x00, json)
+            val pktLen = readVarInt(inp)
+            if (pktLen <= 0 || pktLen > 262144) return null
+            val pid = readVarInt(inp)
+            if (pid != 0x00) return null
+            val jsonStr = readString(inp)
 
-            val root = JSONObject(String(jsonBytes, StandardCharsets.UTF_8))
-            val online = root.optJSONObject("players")?.optInt("online", 0) ?: 0
-            val max = root.optJSONObject("players")?.optInt("max", 20) ?: 20
-            val desc = extractText(root.opt("description")).replace('\u00A7', ' ').replace('\n', ' ').trim()
-            val motd = if (desc.isEmpty()) "Netty 1.8.9 Server" else desc.take(50)
+            val obj = JSONObject(jsonStr)
+            val motd = extractText(obj.opt("description"))
+                .replace('\n', ' ')
+                .replace('§', ' ')
+                .trim()
+                .ifEmpty { "Minecraft 1.8.9 Server" }
+                .take(80)
+
+            val players = obj.optJSONObject("players")
+            val online = players?.optInt("online", 0) ?: 0
+            val max = players?.optInt("max", 20) ?: 20
 
             encode125Kick("$motd\u00A7$online\u00A7$max")
         } catch (_: Exception) {
             null
         } finally {
-            try { sock?.close() } catch (_: Exception) {}
+            try { sock?.close() } catch (_: IOException) {}
         }
     }
 
     private fun extractText(node: Any?): String {
         return when (node) {
+            null -> ""
             is String -> node
             is JSONObject -> {
                 val sb = StringBuilder()
@@ -75,16 +83,23 @@ object Netty189Ping {
                 }
                 sb.toString()
             }
-            else -> ""
+            is JSONArray -> {
+                val sb = StringBuilder()
+                for (i in 0 until node.length()) {
+                    sb.append(extractText(node.opt(i)))
+                }
+                sb.toString()
+            }
+            else -> node.toString()
         }
     }
 
-    private fun encode125Kick(reason: String): ByteArray {
-        val utf16 = reason.toByteArray(StandardCharsets.UTF_16BE)
+    private fun encode125Kick(text: String): ByteArray {
+        val utf16 = text.toByteArray(StandardCharsets.UTF_16BE)
         val out = ByteArrayOutputStream(3 + utf16.size)
         out.write(0xFF)
-        out.write((reason.length ushr 8) and 0xFF)
-        out.write(reason.length and 0xFF)
+        out.write((text.length ushr 8) and 0xFF)
+        out.write(text.length and 0xFF)
         out.write(utf16)
         return out.toByteArray()
     }
@@ -97,34 +112,38 @@ object Netty189Ping {
         out.flush()
     }
 
-    private fun writeString(out: ByteArrayOutputStream, value: String) {
-        val b = value.toByteArray(StandardCharsets.UTF_8)
+    private fun writeString(out: ByteArrayOutputStream, s: String) {
+        val b = s.toByteArray(StandardCharsets.UTF_8)
         writeVarInt(out, b.size)
         out.write(b)
+    }
+
+    private fun readString(inp: DataInputStream): String {
+        val n = readVarInt(inp)
+        if (n < 0 || n > 262144) throw IOException("Bad string len")
+        val b = ByteArray(n)
+        inp.readFully(b)
+        return String(b, StandardCharsets.UTF_8)
     }
 
     private fun writeVarInt(out: ByteArrayOutputStream, value: Int) {
         var v = value
         while (true) {
-            if ((v and 0x7F.inv()) == 0) {
-                out.write(v)
-                return
-            }
+            if ((v and 0x7F.inv()) == 0) { out.write(v); return }
             out.write((v and 0x7F) or 0x80)
             v = v ushr 7
         }
     }
 
-    private fun readVarInt(input: DataInputStream): Int {
+    private fun readVarInt(inp: DataInputStream): Int {
         var numRead = 0
         var result = 0
         while (true) {
-            val read = input.read()
-            if (read < 0) throw java.io.EOFException()
-            val value = read and 0x7F
-            result = result or (value shl (7 * numRead))
+            val read = inp.read()
+            if (read < 0) throw IOException("EOF")
+            result = result or ((read and 0x7F) shl (7 * numRead))
             numRead++
-            if (numRead > 5) throw IllegalStateException("VarInt too big")
+            if (numRead > 5) throw IOException("VarInt too big")
             if ((read and 0x80) == 0) break
         }
         return result

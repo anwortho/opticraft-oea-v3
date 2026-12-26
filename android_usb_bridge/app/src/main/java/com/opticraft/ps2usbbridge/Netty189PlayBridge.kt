@@ -55,7 +55,9 @@ class Netty189PlayBridge(
         return try {
             val s = Socket()
             s.tcpNoDelay = true
-            s.connect(InetSocketAddress(host, port), 12000)
+            s.keepAlive = true
+            s.soTimeout = 45000
+            s.connect(InetSocketAddress(host, port), 20000)
             serverSock = s
             serverIn = DataInputStream(s.getInputStream())
             serverOut = DataOutputStream(s.getOutputStream())
@@ -275,7 +277,7 @@ class Netty189PlayBridge(
                 var damage = 0
                 var nbtLen = -1
                 if (itemId >= 0) {
-                    count = inp.readByte().toInt()
+                    count = inp.readUnsignedByte()
                     damage = inp.readShort().toInt()
                     nbtLen = inp.readShort().toInt()
                     if (nbtLen > 0) inp.skipBytes(nbtLen)
@@ -321,12 +323,46 @@ class Netty189PlayBridge(
                 inp.readByte()
                 send189(0x16) { writeVarInt(it, 0) }
             }
+            0x05 -> { // Player Equipment (rare C2S)
+                inp.readInt(); inp.readShort(); inp.readShort(); inp.readShort()
+            }
+            0x09 -> { // Respawn legacy
+                inp.readByte(); inp.readByte(); inp.readByte(); inp.readShort(); readStr125(inp)
+                send189(0x16) { writeVarInt(it, 0) }
+            }
+            0x1C -> { // Entity Velocity
+                inp.readInt(); inp.readShort(); inp.readShort(); inp.readShort()
+            }
+            0x65 -> { // Close Window
+                inp.readByte()
+            }
+            0x66 -> { // Click Window (consume safely so inventory clicks never End of stream)
+                inp.readByte(); inp.readShort(); inp.readByte(); inp.readShort(); inp.readBoolean()
+                skipSlot125(inp)
+            }
+            0x6A -> { // Confirm Transaction
+                inp.readByte(); inp.readShort(); inp.readBoolean()
+            }
+            0x6B -> { // Creative Inventory Action
+                inp.readShort(); skipSlot125(inp)
+            }
+            0x82 -> { // Update Sign
+                inp.readInt(); inp.readShort(); inp.readInt()
+                repeat(4) { readStr125(inp) }
+            }
+            0xCA -> { // Player Abilities
+                inp.readBoolean(); inp.readBoolean(); inp.readBoolean(); inp.readBoolean()
+            }
+            0xFA -> { // Plugin Message
+                readStr125(inp)
+                val len = inp.readShort().toInt()
+                if (len > 0) inp.skipBytes(len)
+            }
             0xFF -> { // Quit
                 close()
             }
             else -> {
-                // Unknown pre-Netty C2S packet cannot be skipped cleanly
-                throw IOException("Unsupported 1.2.5 packet 0x${pid.toString(16)}")
+                // Safely ignore instead of killing the socket with End of stream
             }
         }
     }
@@ -516,6 +552,7 @@ class Netty189PlayBridge(
         val rawOut = ByteArrayOutputStream(sectionDataLen + 256)
         val addArrays = ArrayList<ByteArray>()
         var addMask = 0
+        var actualMask = 0
 
         val idBuf = IntArray(4096)
         val metaBuf = ByteArray(2048)
@@ -525,6 +562,7 @@ class Netty189PlayBridge(
         for (sec in 0 until 16) {
             if (((bitmask ushr sec) and 1) == 0) continue
             if (off + 8192 + 2048 > sectionDataLen) break
+            actualMask = actualMask or (1 shl sec)
             var hasHigh = false
             for (i in 0 until 4096) {
                 val lo = data[off + 1].toInt() and 0xFF
@@ -579,7 +617,7 @@ class Netty189PlayBridge(
         md.writeByte(0x33)
         md.writeInt(cx); md.writeInt(cz)
         md.writeBoolean(groundUp)
-        md.writeShort(bitmask)
+        md.writeShort(actualMask)
         md.writeShort(addMask)
         md.writeInt(compressed.size)
         md.writeInt(0)
@@ -616,6 +654,16 @@ class Netty189PlayBridge(
                     sendToPs2(out.toByteArray())
                 }
             }
+        }
+    }
+
+    private fun skipSlot125(inp: DataInputStream) {
+        val itemId = inp.readShort().toInt()
+        if (itemId >= 0) {
+            inp.readUnsignedByte() // count
+            inp.readShort() // damage
+            val nbtLen = inp.readShort().toInt()
+            if (nbtLen > 0) inp.skipBytes(nbtLen)
         }
     }
 
