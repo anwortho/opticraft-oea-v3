@@ -11,10 +11,20 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="OptiCraft PS2 USB Bridge"
+        android:textColor="#00C896"
         android:textSize="24sp"
         android:textStyle="bold"
         android:gravity="center"
         android:layout_marginTop="24dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="OEA v2.0 — يدعم: 1.2.5 (pre-Netty) + 1.8.9 (Netty)"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:gravity="center"
+        android:layout_marginTop="8dp" />
 
     <TextView
         android:id="@+id/tvStatus"

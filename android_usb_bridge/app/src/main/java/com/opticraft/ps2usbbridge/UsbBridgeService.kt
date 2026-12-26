@@ -198,6 +198,7 @@ class UsbBridgeService : Service() {
                                     }
                                 )
                                 nettyBridges[frame.socketId] = b
+                                statusText.set("متصل بسيرفر 1.8.9 (Netty) — جاري الترجمة تلقائياً")
                                 updateSocketCount()
                                 b.start(copy)
                             } else {
@@ -212,6 +213,7 @@ class UsbBridgeService : Service() {
                         pool.execute {
                             val nettyReply = Netty189Ping.tryPingAs125Reply(target.host, target.port)
                             if (nettyReply != null) {
+                                statusText.set("تم فحص سيرفر 1.8.9 (Netty) بنجاح")
                                 sendFrame(BridgeProtocol.CMD_DATA, frame.socketId, nettyReply)
                                 closeSocket(frame.socketId)
                                 sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId)
