@@ -11,8 +11,8 @@ android {
         applicationId = "com.opticraft.ps2usbbridge"
         minSdk = 21
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.5"
+        versionCode = 5
+        versionName = "2.6"
     }
 
     buildTypes {

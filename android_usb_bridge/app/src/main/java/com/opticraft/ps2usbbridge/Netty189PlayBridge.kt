@@ -284,8 +284,10 @@ class Netty189PlayBridge(
                 if (itemId >= 0) {
                     count = inp.readUnsignedByte()
                     damage = inp.readShort().toInt()
-                    nbtLen = inp.readShort().toInt()
-                    if (nbtLen > 0) inp.skipBytes(nbtLen)
+                    if (isNbtItem125(itemId)) {
+                        nbtLen = inp.readShort().toInt()
+                        if (nbtLen > 0) inp.skipBytes(nbtLen)
+                    }
                 }
                 send189(0x08) {
                     writeLong(it, encodePos189(x, y, z))
@@ -503,7 +505,7 @@ class Netty189PlayBridge(
                     writeStr125(d, name)
                     d.writeInt(x); d.writeInt(y); d.writeInt(z)
                     d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
-                    d.writeShort(if (held > 0) held else 0)
+                    d.writeShort(if (isValidItem125(held)) held else 0)
                     sendToPs2(out.toByteArray())
                     UsbBridgeService.translatedPackets.incrementAndGet()
                     UsbBridgeService.addLog("ظهور لاعب: $name")
@@ -871,6 +873,13 @@ class Netty189PlayBridge(
         return sb.toString()
     }
 
+    private fun isValidItem125(id: Int): Boolean =
+        (id in 1..124) || (id in 256..385) || (id in 2256..2266)
+
+    private fun isNbtItem125(id: Int): Boolean =
+        (id in 256..259) || id == 261 || (id in 267..279) || (id in 283..286) ||
+        (id in 290..294) || (id in 298..317) || id == 346 || id == 359
+
     private fun convertSlot189To125(inp: DataInputStream): ByteArray {
         val out = ByteArrayOutputStream(8)
         val d = DataOutputStream(out)
@@ -881,16 +890,21 @@ class Netty189PlayBridge(
         }
         val count = inp.readUnsignedByte()
         val damage = inp.readShort().toInt()
-        // Drain rest of 1.8.9 uncompressed NBT tag cleanly without crashing
-        // (for 0x2F it's at packet end; for 0x30 skip single TAG_End 0x00 if present)
         val nextTag = inp.read()
         if (nextTag > 0) {
             skipNbtPayload(inp, nextTag)
         }
+        if (!isValidItem125(itemId)) {
+            // Prevent Packet::readItemStack throwing "Invalid item id in packet" on PS2
+            d.writeShort(-1)
+            return out.toByteArray()
+        }
         d.writeShort(itemId)
         d.writeByte(count)
         d.writeShort(damage)
-        d.writeShort(-1) // no NBT in 1.2.5
+        if (isNbtItem125(itemId)) {
+            d.writeShort(-1) // ONLY damageable/enchantable items carry an NBT short in 1.2.5
+        }
         return out.toByteArray()
     }
 
@@ -933,8 +947,10 @@ class Netty189PlayBridge(
         if (itemId >= 0) {
             inp.readUnsignedByte() // count
             inp.readShort() // damage
-            val nbtLen = inp.readShort().toInt()
-            if (nbtLen > 0) inp.skipBytes(nbtLen)
+            if (isNbtItem125(itemId)) {
+                val nbtLen = inp.readShort().toInt()
+                if (nbtLen > 0) inp.skipBytes(nbtLen)
+            }
         }
     }
 
