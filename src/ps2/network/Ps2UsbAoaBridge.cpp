@@ -147,7 +147,7 @@ void processIncomingFrame(const Ps2UsbAoaProto::FrameHeader &hdr, const std::uin
     case Ps2UsbAoaProto::kCmdData:
         if (hdr.length > 0 && sock.inUse)
         {
-            constexpr std::size_t kMaxRxQueueBytes = 64 * 1024;
+            constexpr std::size_t kMaxRxQueueBytes = 128 * 1024;
             if (sock.rxQueue.size() + hdr.length <= kMaxRxQueueBytes)
             {
                 sock.rxQueue.insert(sock.rxQueue.end(), payload, payload + hdr.length);
@@ -161,8 +161,22 @@ void processIncomingFrame(const Ps2UsbAoaProto::FrameHeader &hdr, const std::uin
     }
 }
 
+bool anySocketBackpressured()
+{
+    std::lock_guard<PlatformMutex> guard(s_stateMutex);
+    for (int i = 0; i < static_cast<int>(Ps2UsbAoaProto::kMaxSockets); ++i)
+    {
+        if (s_sockets[i].inUse && s_sockets[i].rxQueue.size() >= 112 * 1024)
+            return true;
+    }
+    return false;
+}
+
 void pumpIncomingOnce()
 {
+    if (anySocketBackpressured())
+        return;
+
     std::uint8_t tempBuf[kAoaMaxXferSize];
     std::uint32_t gotBytes = 0;
 
@@ -190,8 +204,8 @@ void pumpIncomingOnce()
         std::memcpy(tempBuf, s_rxRpc.data, gotBytes);
     }
 
-    if (s_rxStream.size() + gotBytes > 32768)
-        s_rxStream.clear();
+    if (s_rxStream.size() + gotBytes > 65536)
+        return; // Wait for consumer instead of destroying partial frames
     s_rxStream.insert(s_rxStream.end(), tempBuf, tempBuf + gotBytes);
 
     std::size_t offset = 0;
@@ -283,8 +297,10 @@ int openSocket(bool isUdp, const std::string &host, std::uint16_t port, int time
     int socketId = -1;
     {
         std::lock_guard<PlatformMutex> guard(s_stateMutex);
-        for (int i = 0; i < static_cast<int>(Ps2UsbAoaProto::kMaxSockets); ++i)
+        const int maxSock = static_cast<int>(Ps2UsbAoaProto::kMaxSockets);
+        for (int step = 0; step < maxSock; ++step)
         {
+            const int i = (s_nextSocketId + step) % maxSock;
             if (!s_sockets[i].inUse)
             {
                 s_sockets[i].inUse = true;
@@ -295,6 +311,7 @@ int openSocket(bool isUdp, const std::string &host, std::uint16_t port, int time
                 s_sockets[i].closing.store(false, std::memory_order_release);
                 s_sockets[i].rxQueue.clear();
                 socketId = i;
+                s_nextSocketId = (i + 1) % maxSock;
                 break;
             }
         }
@@ -438,3 +455,4 @@ void closeSocket(int socketId)
 } // namespace Ps2UsbAoaBridge
 
 #endif // PS2_PLATFORM && PS2_USB_AOA_BRIDGE
+

@@ -704,6 +704,47 @@ class Netty189PlayBridge(
                 sendToPs2(out.toByteArray())
                 UsbBridgeService.translatedPackets.incrementAndGet()
             }
+            0x04 -> { // Entity Equipment -> 1.2.5 0x05
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val slot = r.readShort().toInt()
+                    val itemBytes = convertSlot189To125(r)
+                    if (slot in 0..4 && itemBytes.size >= 2) {
+                        val out = ByteArrayOutputStream(8 + itemBytes.size)
+                        val d = DataOutputStream(out)
+                        d.writeByte(0x05)
+                        d.writeInt(eeid)
+                        d.writeShort(slot)
+                        // 1.2.5 0x05 writes itemId (short) + damage (short) only
+                        val ir = DataInputStream(ByteArrayInputStream(itemBytes))
+                        val iid = ir.readShort().toInt()
+                        if (iid < 0) {
+                            d.writeShort(-1); d.writeShort(0)
+                        } else {
+                            ir.readUnsignedByte() // count
+                            val dmg = ir.readShort().toInt()
+                            d.writeShort(iid); d.writeShort(dmg)
+                        }
+                        sendToPs2(out.toByteArray())
+                    }
+                }
+            }
+            0x28 -> { // Effect (sound/particle) -> 1.2.5 0x3D
+                val effId = r.readInt()
+                val pos = decodePos189(r.readLong())
+                val data = r.readInt()
+                r.readBoolean() // disableRelativeVolume
+                val out = ByteArrayOutputStream(18)
+                val d = DataOutputStream(out)
+                d.writeByte(0x3D)
+                d.writeInt(effId)
+                d.writeInt(pos[0])
+                d.writeByte(pos[1] and 0xFF)
+                d.writeInt(pos[2])
+                d.writeInt(data)
+                sendToPs2(out.toByteArray())
+                UsbBridgeService.translatedPackets.incrementAndGet()
+            }
             0x38 -> handlePlayerList189(r)
             0x40 -> { // Disconnect
                 sendKick(chatToText(readStr189(r)))
