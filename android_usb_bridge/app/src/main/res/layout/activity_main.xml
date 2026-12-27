@@ -8,28 +8,18 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp"
+        android:padding="14dp"
         android:layoutDirection="rtl">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="OEA v2.3 — OptiCraft PS2 Bridge"
+            android:text="OEA v2.5 — OptiCraft PS2 Bridge"
             android:textColor="#38BDF8"
             android:textSize="20sp"
             android:textStyle="bold"
             android:gravity="center"
-            android:layout_marginTop="8dp" />
-
-        <TextView
-            android:id="@+id/tvBadge"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="يدعم: 1.2.5 (مباشر) + 1.8.9 (مترجم مع اللاعبين)"
-            android:textColor="#94A3B8"
-            android:textSize="12sp"
-            android:gravity="center"
-            android:layout_marginTop="2dp" />
+            android:layout_marginTop="4dp" />
 
         <TextView
             android:id="@+id/tvStatus"
@@ -37,23 +27,31 @@
             android:layout_height="wrap_content"
             android:text="في انتظار توصيل كابل USB بـ PS2..."
             android:textColor="#F8FAFC"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold"
             android:gravity="center"
             android:background="#1E293B"
-            android:padding="12dp"
-            android:layout_marginTop="12dp" />
+            android:padding="10dp"
+            android:layout_marginTop="8dp" />
 
         <TextView
             android:id="@+id/tvStats"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="الاتصالات: 0 | إرسال: 0 KB | استقبال: 0 KB\nحزم مترجمة: 0 | رام الهاتف الحر: -- MB"
+            android:text="الاتصالات: 0/8 | إرسال: 0 KB | استقبال: 0 KB\nحزم مترجمة: 0 | رام الهاتف الحر: -- MB"
             android:textColor="#CBD5E1"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:gravity="center"
             android:background="#1E293B"
-            android:padding="10dp"
+            android:padding="8dp"
+            android:layout_marginTop="6dp" />
+
+        <Button
+            android:id="@+id/btnCloseSockets"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="إغلاق كل الاتصالات العالقة (تحرير 8/8)"
+            android:textSize="13sp"
             android:layout_marginTop="8dp" />
 
         <TextView
@@ -61,40 +59,50 @@
             android:layout_height="wrap_content"
             android:text="وضع البروتوكول:"
             android:textColor="#94A3B8"
-            android:textSize="13sp"
-            android:layout_marginTop="14dp" />
+            android:textSize="12sp"
+            android:layout_marginTop="10dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="6dp">
+            android:layout_marginTop="4dp">
+            <Button android:id="@+id/btnModeAuto" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="تلقائي" android:textSize="12sp" />
+            <Button android:id="@+id/btnMode125" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="1.2.5" android:textSize="12sp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" />
+            <Button android:id="@+id/btnMode189" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="1.8.9" android:textSize="12sp" />
+        </LinearLayout>
 
-            <Button
-                android:id="@+id/btnModeAuto"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="تلقائي"
-                android:textSize="12sp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="إعدادات سرعة النقل وحجم الإنترنت:"
+            android:textColor="#94A3B8"
+            android:textSize="12sp"
+            android:layout_marginTop="10dp" />
 
-            <Button
-                android:id="@+id/btnMode125"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="1.2.5 فقط"
-                android:textSize="12sp"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp" />
+        <Button
+            android:id="@+id/btnCycleChunk"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="حجم دفعة USB: 1024 B (سريع)"
+            android:textSize="12sp"
+            android:layout_marginTop="4dp" />
 
-            <Button
-                android:id="@+id/btnMode189"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="1.8.9 فقط"
-                android:textSize="12sp" />
+        <Button
+            android:id="@+id/btnCycleRxBuf"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="مخزن القراءة TCP: 8 KB"
+            android:textSize="12sp"
+            android:layout_marginTop="4dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="4dp">
+            <Button android:id="@+id/btnCycleConnTo" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="مهلة اتصال: 15ث" android:textSize="11sp" />
+            <Button android:id="@+id/btnCycleReadTo" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="مهلة قراءة: 45ث" android:textSize="11sp" android:layout_marginStart="4dp" />
         </LinearLayout>
 
         <Button
@@ -102,48 +110,25 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="اللاعبون والكيانات (1.8.9): مفعّل"
-            android:textSize="13sp"
-            android:layout_marginTop="10dp" />
+            android:textSize="12sp"
+            android:layout_marginTop="6dp" />
 
         <Button
             android:id="@+id/btnToggleLowRam"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="وضع توفير الرام (PS2 Slim): متوقف"
-            android:textSize="13sp"
-            android:layout_marginTop="6dp" />
+            android:textSize="12sp"
+            android:layout_marginTop="4dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="8dp">
-
-            <Button
-                android:id="@+id/btnClearCache"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="مسح ذاكرة السيرفرات"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnResetStats"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="تصفير العدادات"
-                android:textSize="12sp"
-                android:layout_marginStart="6dp" />
+            android:layout_marginTop="6dp">
+            <Button android:id="@+id/btnClearCache" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="مسح ذاكرة السيرفرات" android:textSize="11sp" />
+            <Button android:id="@+id/btnResetStats" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="تصفير العدادات" android:textSize="11sp" android:layout_marginStart="4dp" />
         </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="سجل الأحداث المباشر (لتشخيص اللاق والتجمد):"
-            android:textColor="#94A3B8"
-            android:textSize="12sp"
-            android:layout_marginTop="14dp" />
 
         <TextView
             android:id="@+id/tvLog"
@@ -154,24 +139,15 @@
             android:textSize="11sp"
             android:fontFamily="monospace"
             android:background="#020617"
-            android:padding="10dp"
-            android:layout_marginTop="4dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="نصائح لجميع هواتف أندرويد (خاصة الأجهزة الضعيفة):\n• وضع USB: نقل الملفات (File transfer).\n• فعّل تصحيح أخطاء USB مع إبقاء Wait for debugger مطفأ.\n• موفّر البطارية → بلا قيود."
-            android:textColor="#94A3B8"
-            android:textSize="12sp"
-            android:gravity="center"
-            android:layout_marginTop="12dp" />
+            android:padding="8dp"
+            android:layout_marginTop="8dp" />
 
         <Button
             android:id="@+id/btnDisconnect"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="إيقاف الجسر"
-            android:layout_marginTop="10dp" />
+            android:layout_marginTop="8dp" />
 
     </LinearLayout>
 </ScrollView>

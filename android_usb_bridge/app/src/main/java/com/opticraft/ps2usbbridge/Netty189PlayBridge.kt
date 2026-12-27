@@ -57,8 +57,8 @@ class Netty189PlayBridge(
             val s = Socket()
             s.tcpNoDelay = true
             s.keepAlive = true
-            s.soTimeout = 45000
-            s.connect(InetSocketAddress(host, port), 20000)
+            s.soTimeout = UsbBridgeService.readTimeoutMs.get()
+            s.connect(InetSocketAddress(host, port), UsbBridgeService.connectTimeoutMs.get())
             serverSock = s
             serverIn = DataInputStream(s.getInputStream())
             serverOut = DataOutputStream(s.getOutputStream())
@@ -489,7 +489,7 @@ class Netty189PlayBridge(
                 }
             }
             0x0C -> { // Spawn Player -> 1.2.5 Named Entity Spawn (0x14)
-                if (UsbBridgeService.translateEntities.get()) {
+                if (true) {
                     val peid = readVarInt(r)
                     val uuid = readUuidHex(r)
                     val x = r.readInt(); val y = r.readInt(); val z = r.readInt()

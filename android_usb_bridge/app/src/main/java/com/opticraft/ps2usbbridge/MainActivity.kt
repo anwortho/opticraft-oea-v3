@@ -21,14 +21,23 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val ACTION_USB_PERMISSION = "com.opticraft.ps2usbbridge.USB_PERMISSION"
+        val CHUNKS = intArrayOf(384, 512, 1024, 1400)
+        val RX_BUFS = intArrayOf(2048, 4096, 8192, 16384)
+        val CONN_TOS = intArrayOf(8000, 15000, 25000, 40000)
+        val READ_TOS = intArrayOf(20000, 45000, 90000)
     }
 
     private lateinit var tvStatus: TextView
     private lateinit var tvStats: TextView
     private lateinit var tvLog: TextView
+    private lateinit var btnCloseSockets: Button
     private lateinit var btnModeAuto: Button
     private lateinit var btnMode125: Button
     private lateinit var btnMode189: Button
+    private lateinit var btnCycleChunk: Button
+    private lateinit var btnCycleRxBuf: Button
+    private lateinit var btnCycleConnTo: Button
+    private lateinit var btnCycleReadTo: Button
     private lateinit var btnToggleEntities: Button
     private lateinit var btnToggleLowRam: Button
     private lateinit var btnClearCache: Button
@@ -46,11 +55,11 @@ class MainActivity : AppCompatActivity() {
             val mi = ActivityManager.MemoryInfo()
             am.getMemoryInfo(mi)
             val freeMb = mi.availMem / (1024 * 1024)
-            tvStats.text = "الاتصالات: ${UsbBridgeService.activeSockets.get()} | " +
+            tvStats.text = "الاتصالات: ${UsbBridgeService.activeSockets.get()}/8 | " +
                 "إرسال: ${txKb} KB | استقبال: ${rxKb} KB\n" +
                 "حزم مترجمة: ${UsbBridgeService.translatedPackets.get()} | رام الهاتف الحر: ${freeMb} MB"
             tvLog.text = UsbBridgeService.getLogText()
-            uiHandler.postDelayed(this, 350)
+            uiHandler.postDelayed(this, 600)
         }
     }
 
@@ -88,9 +97,14 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         tvStats = findViewById(R.id.tvStats)
         tvLog = findViewById(R.id.tvLog)
+        btnCloseSockets = findViewById(R.id.btnCloseSockets)
         btnModeAuto = findViewById(R.id.btnModeAuto)
         btnMode125 = findViewById(R.id.btnMode125)
         btnMode189 = findViewById(R.id.btnMode189)
+        btnCycleChunk = findViewById(R.id.btnCycleChunk)
+        btnCycleRxBuf = findViewById(R.id.btnCycleRxBuf)
+        btnCycleConnTo = findViewById(R.id.btnCycleConnTo)
+        btnCycleReadTo = findViewById(R.id.btnCycleReadTo)
         btnToggleEntities = findViewById(R.id.btnToggleEntities)
         btnToggleLowRam = findViewById(R.id.btnToggleLowRam)
         btnClearCache = findViewById(R.id.btnClearCache)
@@ -98,33 +112,67 @@ class MainActivity : AppCompatActivity() {
         btnDisconnect = findViewById(R.id.btnDisconnect)
         usbManager = getSystemService(USB_SERVICE) as UsbManager
 
+        btnCloseSockets.setOnClickListener { UsbBridgeService.forceCloseAllSockets() }
+
         btnModeAuto.setOnClickListener {
             UsbBridgeService.protocolMode.set(UsbBridgeService.PROTO_AUTO)
-            UsbBridgeService.addLog("الوضع: تلقائي (1.2.5 + 1.8.9)")
+            UsbBridgeService.addLog("الوضع: تلقائي")
             updateOptionButtons()
         }
         btnMode125.setOnClickListener {
             UsbBridgeService.protocolMode.set(UsbBridgeService.PROTO_FORCE_125)
-            UsbBridgeService.addLog("الوضع: إجبار 1.2.5 مباشر فقط")
+            UsbBridgeService.addLog("الوضع: 1.2.5 فقط")
             updateOptionButtons()
         }
         btnMode189.setOnClickListener {
             UsbBridgeService.protocolMode.set(UsbBridgeService.PROTO_FORCE_189)
-            UsbBridgeService.addLog("الوضع: إجبار 1.8.9 مترجم فقط")
+            UsbBridgeService.addLog("الوضع: 1.8.9 فقط")
+            updateOptionButtons()
+        }
+
+        btnCycleChunk.setOnClickListener {
+            val cur = UsbBridgeService.usbChunkSize.get()
+            val idx = CHUNKS.indexOf(cur).let { if (it < 0) 2 else (it + 1) % CHUNKS.size }
+            UsbBridgeService.usbChunkSize.set(CHUNKS[idx])
+            UsbBridgeService.addLog("حجم دفعة USB → ${CHUNKS[idx]} B")
+            updateOptionButtons()
+        }
+
+        btnCycleRxBuf.setOnClickListener {
+            val cur = UsbBridgeService.tcpRxBufferSize.get()
+            val idx = RX_BUFS.indexOf(cur).let { if (it < 0) 2 else (it + 1) % RX_BUFS.size }
+            UsbBridgeService.tcpRxBufferSize.set(RX_BUFS[idx])
+            UsbBridgeService.addLog("مخزن TCP → ${RX_BUFS[idx] / 1024} KB")
+            updateOptionButtons()
+        }
+
+        btnCycleConnTo.setOnClickListener {
+            val cur = UsbBridgeService.connectTimeoutMs.get()
+            val idx = CONN_TOS.indexOf(cur).let { if (it < 0) 1 else (it + 1) % CONN_TOS.size }
+            UsbBridgeService.connectTimeoutMs.set(CONN_TOS[idx])
+            UsbBridgeService.addLog("مهلة الاتصال → ${CONN_TOS[idx] / 1000}ث")
+            updateOptionButtons()
+        }
+
+        btnCycleReadTo.setOnClickListener {
+            val cur = UsbBridgeService.readTimeoutMs.get()
+            val idx = READ_TOS.indexOf(cur).let { if (it < 0) 1 else (it + 1) % READ_TOS.size }
+            UsbBridgeService.readTimeoutMs.set(READ_TOS[idx])
+            UsbBridgeService.addLog("مهلة القراءة → ${READ_TOS[idx] / 1000}ث")
             updateOptionButtons()
         }
 
         btnToggleEntities.setOnClickListener {
             val next = !UsbBridgeService.translateEntities.get()
             UsbBridgeService.translateEntities.set(next)
-            UsbBridgeService.addLog("اللاعبون والكيانات (1.8.9): ${if (next) "مفعّل" else "متوقف"}")
+            UsbBridgeService.addLog("الكيانات/اللاعبون: ${if (next) "مفعّل" else "متوقف"}")
             updateOptionButtons()
         }
 
         btnToggleLowRam.setOnClickListener {
             val next = !UsbBridgeService.lowRamMode.get()
             UsbBridgeService.lowRamMode.set(next)
-            UsbBridgeService.addLog("وضع توفير الرام: ${if (next) "مفعّل (384B)" else "متوقف (512B)"}")
+            UsbBridgeService.addLog("توفير الرام: ${if (next) "مفعّل" else "متوقف"}")
             updateOptionButtons()
         }
 
@@ -154,11 +202,19 @@ class MainActivity : AppCompatActivity() {
         btnMode125.alpha = if (m == UsbBridgeService.PROTO_FORCE_125) 1.0f else 0.5f
         btnMode189.alpha = if (m == UsbBridgeService.PROTO_FORCE_189) 1.0f else 0.5f
 
-        val entOn = UsbBridgeService.translateEntities.get()
-        btnToggleEntities.text = "اللاعبون والكيانات (1.8.9): ${if (entOn) "مفعّل" else "متوقف"}"
-
-        val lowOn = UsbBridgeService.lowRamMode.get()
-        btnToggleLowRam.text = "وضع توفير الرام (PS2 Slim): ${if (lowOn) "مفعّل" else "متوقف"}"
+        val ch = UsbBridgeService.usbChunkSize.get()
+        val chLabel = when (ch) {
+            1400 -> "أقصى سرعة"
+            1024 -> "سريع"
+            512 -> "متوازن"
+            else -> "توفير رام"
+        }
+        btnCycleChunk.text = "حجم دفعة USB: $ch B ($chLabel)"
+        btnCycleRxBuf.text = "مخزن القراءة TCP: ${UsbBridgeService.tcpRxBufferSize.get() / 1024} KB"
+        btnCycleConnTo.text = "مهلة اتصال: ${UsbBridgeService.connectTimeoutMs.get() / 1000}ث"
+        btnCycleReadTo.text = "مهلة قراءة: ${UsbBridgeService.readTimeoutMs.get() / 1000}ث"
+        btnToggleEntities.text = "اللاعبون والكيانات (1.8.9): ${if (UsbBridgeService.translateEntities.get()) "مفعّل" else "متوقف"}"
+        btnToggleLowRam.text = "وضع توفير الرام (PS2 Slim): ${if (UsbBridgeService.lowRamMode.get()) "مفعّل" else "متوقف"}"
     }
 
     override fun onNewIntent(intent: Intent) {

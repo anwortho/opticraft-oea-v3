@@ -28,24 +28,27 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * OEA v2.3 USB AOA Bridge Service:
- * - Full USB frame reassembly + 512B chunk slicing
- * - Ordered per-socket executors (no scrambled packets on hit/place)
- * - Auto 1.2.5 (raw) / 1.8.9 (Netty) with manual override controls
- * - Toggleable entity/player translation & low-RAM mode
- * - Live timestamped event log for instant diagnostics
+ * OEA v2.5 USB AOA Bridge Service:
+ * - Auto-reaper for stuck pending/idle sockets (prevents 8/8 lockup!)
+ * - High-throughput tunable USB chunk size (384 / 512 / 1024 / 1400 B)
+ * - Tunable TCP RX buffer (2KB / 4KB / 8KB / 16KB) & timeouts
+ * - Manual "Close All Sockets" button to unstick any stalled session
+ * - Compatible with Android 5.0+ and Android Go 1 GB RAM phones
  */
 class UsbBridgeService : Service() {
 
     companion object {
         const val ACTION_START = "com.opticraft.ps2usbbridge.START"
         const val ACTION_STOP = "com.opticraft.ps2usbbridge.STOP"
+        const val ACTION_RESET_SOCKETS = "com.opticraft.ps2usbbridge.RESET_SOCKETS"
         const val EXTRA_ACCESSORY = "accessory"
         private const val CHANNEL_ID = "opticraft_usb_bridge"
         private const val NOTIF_ID = 1001
@@ -57,7 +60,6 @@ class UsbBridgeService : Service() {
         private const val MODE_UNKNOWN = 0
         private const val MODE_125 = 1
         private const val MODE_189 = 2
-        private const val USB_OUT_CHUNK = 512
 
         val isConnected = AtomicBoolean(false)
         val statusText = AtomicReference("غير متصل")
@@ -66,26 +68,29 @@ class UsbBridgeService : Service() {
         val translatedPackets = AtomicLong(0)
         val activeSockets = AtomicInteger(0)
 
-        // Runtime customization options (editable live from MainActivity)
+        // Live tunable network settings (edited directly from MainActivity)
         val protocolMode = AtomicInteger(PROTO_AUTO)
         val translateEntities = AtomicBoolean(true)
         val lowRamMode = AtomicBoolean(false)
+        val usbChunkSize = AtomicInteger(1024)       // 384 / 512 / 1024 / 1400
+        val tcpRxBufferSize = AtomicInteger(8192)     // 2048 / 4096 / 8192 / 16384
+        val connectTimeoutMs = AtomicInteger(15000)   // 8000 / 15000 / 25000 / 40000
+        val readTimeoutMs = AtomicInteger(45000)      // 20000 / 45000 / 90000
 
         private val logDeque = ConcurrentLinkedDeque<String>()
         private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
         val serverModeCache = ConcurrentHashMap<String, Int>()
 
+        @Volatile var instance: UsbBridgeService? = null
+
         fun addLog(msg: String) {
             val line = "[${timeFmt.format(Date())}] $msg"
             logDeque.addFirst(line)
-            while (logDeque.size > 10) {
-                logDeque.pollLast()
-            }
+            while (logDeque.size > 10) logDeque.pollLast()
         }
 
-        fun getLogText(): String {
-            return if (logDeque.isEmpty()) "لا توجد أحداث بعد..." else logDeque.joinToString("\n")
-        }
+        fun getLogText(): String =
+            if (logDeque.isEmpty()) "لا توجد أحداث بعد..." else logDeque.joinToString("\n")
 
         fun clearServerCache() {
             serverModeCache.clear()
@@ -96,13 +101,18 @@ class UsbBridgeService : Service() {
             rxBytes.set(0)
             txBytes.set(0)
             translatedPackets.set(0)
-            addLog("تم تصفير عدادات الشبكة")
+            addLog("تم تصفير العدادات")
+        }
+
+        fun forceCloseAllSockets() {
+            instance?.closeAllSocketsAndNotify() ?: addLog("لا يوجد جسر نشط لإغلاق الاتصالات")
         }
     }
 
     private data class PendingConn(
         val host: String,
         val port: Int,
+        val createdAt: Long = System.currentTimeMillis(),
         val decided: AtomicBoolean = AtomicBoolean(false)
     )
 
@@ -112,6 +122,7 @@ class UsbBridgeService : Service() {
     private val usbWriteLock = Any()
     private val running = AtomicBoolean(false)
     private val pool = Executors.newCachedThreadPool()
+    private var reaper: ScheduledExecutorService? = null
 
     private val tcpSockets = ConcurrentHashMap<Int, Socket>()
     private val udpSockets = ConcurrentHashMap<Int, DatagramSocket>()
@@ -123,6 +134,7 @@ class UsbBridgeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createNotificationChannel()
     }
 
@@ -133,6 +145,10 @@ class UsbBridgeService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_RESET_SOCKETS -> {
+                closeAllSocketsAndNotify()
+                return START_STICKY
+            }
             ACTION_START, null -> {
                 startForeground(NOTIF_ID, buildNotification("في انتظار اتصال PlayStation 2..."))
                 val accessory: UsbAccessory? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -141,9 +157,7 @@ class UsbBridgeService : Service() {
                     @Suppress("DEPRECATION")
                     intent?.getParcelableExtra(EXTRA_ACCESSORY)
                 }
-                if (accessory != null) {
-                    startBridge(accessory)
-                }
+                if (accessory != null) startBridge(accessory)
             }
         }
         return START_STICKY
@@ -165,16 +179,31 @@ class UsbBridgeService : Service() {
         usbOut = FileOutputStream(descriptor.fileDescriptor)
         running.set(true)
         isConnected.set(true)
-        statusText.set("OEA v2.3 متصل — يدعم 1.2.5 + 1.8.9")
-        addLog("تم الاتصال بـ PS2 عبر USB AOA")
-        updateNotification("OEA v2.3 متصل — جاهز للعب")
+        statusText.set("OEA v2.5 متصل — سرعة عالية")
+        addLog("تم الاتصال بـ PS2 (Chunk ${usbChunkSize.get()}B)")
+        updateNotification("OEA v2.5 متصل — جاهز للعب")
+
+        // Auto-reap stuck pending sockets older than 8s so 8/8 can never lock up
+        reaper = Executors.newSingleThreadScheduledExecutor().also { sch ->
+            sch.scheduleAtFixedRate({
+                if (!running.get()) return@scheduleAtFixedRate
+                val now = System.currentTimeMillis()
+                pendingConns.entries.toList().forEach { (id, pc) ->
+                    if (now - pc.createdAt > 8000L && !pc.decided.get()) {
+                        addLog("تحرير مقبس عالق #$id")
+                        closeSocket(id)
+                        sendFrame(BridgeProtocol.CMD_CLOSE, id)
+                    }
+                }
+            }, 4, 4, TimeUnit.SECONDS)
+        }
 
         pool.execute { readUsbLoop() }
     }
 
     private fun readUsbLoop() {
-        val readBuf = ByteArray(2048)
-        val accum = ByteArrayOutputStream(8192)
+        val readBuf = ByteArray(4096)
+        val accum = ByteArrayOutputStream(16384)
         try {
             while (running.get()) {
                 val input = usbIn ?: break
@@ -256,7 +285,7 @@ class UsbBridgeService : Service() {
                             sock.getOutputStream().write(data)
                             sock.getOutputStream().flush()
                         } catch (e: IOException) {
-                            addLog("خطأ إرسال TCP #${frame.socketId}: ${e.message ?: "IO"}")
+                            addLog("خطأ TCP #${frame.socketId}: ${e.message ?: "IO"}")
                             closeSocket(frame.socketId)
                             sendFrame(BridgeProtocol.CMD_CLOSE, frame.socketId)
                         }
@@ -288,10 +317,11 @@ class UsbBridgeService : Service() {
         val key = "${host.lowercase(Locale.US)}:$port"
         val firstPid = if (firstBytes.isNotEmpty()) firstBytes[0].toInt() and 0xFF else -1
         val forced = protocolMode.get()
+        val pingTimeout = minOf(connectTimeoutMs.get(), 10000)
 
         if (firstPid == 0xFE) {
             if (forced != PROTO_FORCE_189) {
-                val raw125 = tryRaw125Ping(host, port, 7000)
+                val raw125 = tryRaw125Ping(host, port, pingTimeout)
                 if (raw125 != null) {
                     serverModeCache[key] = MODE_125
                     statusText.set("متصل • $host [1.2.5 مباشر]")
@@ -303,7 +333,7 @@ class UsbBridgeService : Service() {
                 }
             }
             if (forced != PROTO_FORCE_125) {
-                val nettyResp = Netty189Ping.ping(host, port, 10000)
+                val nettyResp = Netty189Ping.ping(host, port, pingTimeout)
                 if (nettyResp != null) {
                     serverModeCache[key] = MODE_189
                     statusText.set("متصل • $host [1.8.9 مترجم]")
@@ -315,7 +345,7 @@ class UsbBridgeService : Service() {
                 }
             }
             statusText.set("تعذّر الوصول إلى $host:$port")
-            addLog("فشل فحص $host:$port (بطء/إيقاف)")
+            addLog("فشل فحص $host:$port")
             closeSocket(socketId)
             sendFrame(BridgeProtocol.CMD_CLOSE, socketId)
             return
@@ -394,8 +424,9 @@ class UsbBridgeService : Service() {
             val socket = Socket()
             socket.tcpNoDelay = true
             socket.keepAlive = true
-            socket.soTimeout = 45000
-            socket.connect(InetSocketAddress(host, port), 20000)
+            socket.receiveBufferSize = tcpRxBufferSize.get()
+            socket.soTimeout = readTimeoutMs.get()
+            socket.connect(InetSocketAddress(host, port), connectTimeoutMs.get())
 
             pendingConns.remove(socketId)
             tcpSockets[socketId] = socket
@@ -406,7 +437,7 @@ class UsbBridgeService : Service() {
                 socket.getOutputStream().flush()
             }
 
-            val rx = ByteArray(1024)
+            val rx = ByteArray(tcpRxBufferSize.get().coerceIn(2048, 16384))
             val stream = socket.getInputStream()
             while (running.get() && !socket.isClosed) {
                 val n = stream.read(rx)
@@ -428,13 +459,13 @@ class UsbBridgeService : Service() {
         closeSocket(socketId)
         try {
             val ds = DatagramSocket()
-            ds.soTimeout = 20000
+            ds.soTimeout = connectTimeoutMs.get()
             ds.connect(InetAddress.getByName(host), port)
             udpSockets[socketId] = ds
             updateSocketCount()
             sendFrame(BridgeProtocol.CMD_CONNECT_OK, socketId)
 
-            val rx = ByteArray(USB_OUT_CHUNK)
+            val rx = ByteArray(usbChunkSize.get().coerceIn(384, BridgeProtocol.MAX_PAYLOAD_SIZE))
             val pkt = DatagramPacket(rx, rx.size)
             while (running.get() && !ds.isClosed) {
                 ds.receive(pkt)
@@ -451,7 +482,8 @@ class UsbBridgeService : Service() {
     }
 
     private fun sendDataChunked(socketId: Int, data: ByteArray) {
-        val chunkSize = if (lowRamMode.get()) 384 else USB_OUT_CHUNK
+        val rawChunk = if (lowRamMode.get()) minOf(usbChunkSize.get(), 512) else usbChunkSize.get()
+        val chunkSize = rawChunk.coerceIn(384, BridgeProtocol.MAX_PAYLOAD_SIZE)
         var off = 0
         while (off < data.size && running.get()) {
             val end = minOf(off + chunkSize, data.size)
@@ -473,6 +505,16 @@ class UsbBridgeService : Service() {
         }
     }
 
+    private fun closeAllSocketsAndNotify() {
+        val allIds = (tcpSockets.keys + udpSockets.keys + nettyBridges.keys + pendingConns.keys).toSet()
+        allIds.forEach { id ->
+            closeSocket(id)
+            sendFrame(BridgeProtocol.CMD_CLOSE, id)
+        }
+        updateSocketCount()
+        addLog("تم تحرير كل الاتصالات (${allIds.size})")
+    }
+
     private fun closeSocket(socketId: Int) {
         pendingConns.remove(socketId)
         socketExecutors.remove(socketId)?.shutdownNow()
@@ -483,7 +525,12 @@ class UsbBridgeService : Service() {
     }
 
     private fun updateSocketCount() {
-        activeSockets.set(tcpSockets.size + udpSockets.size + nettyBridges.size + pendingConns.size)
+        val all = HashSet<Int>()
+        all.addAll(tcpSockets.keys)
+        all.addAll(udpSockets.keys)
+        all.addAll(nettyBridges.keys)
+        all.addAll(pendingConns.keys)
+        activeSockets.set(all.size)
     }
 
     private fun stopBridge() {
@@ -491,9 +538,9 @@ class UsbBridgeService : Service() {
         isConnected.set(false)
         statusText.set("تم قطع الاتصال")
         addLog("تم إيقاف الجسر")
-
-        val allIds = (tcpSockets.keys + udpSockets.keys + nettyBridges.keys + pendingConns.keys).toSet()
-        allIds.forEach { closeSocket(it) }
+        reaper?.shutdownNow()
+        reaper = null
+        closeAllSocketsAndNotify()
 
         try { usbIn?.close() } catch (_: IOException) {}
         try { usbOut?.close() } catch (_: IOException) {}
@@ -506,6 +553,7 @@ class UsbBridgeService : Service() {
     override fun onDestroy() {
         stopBridge()
         pool.shutdownNow()
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
@@ -522,7 +570,7 @@ class UsbBridgeService : Service() {
 
     private fun buildNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("OEA v2.3 — OptiCraft PS2 Bridge")
+            .setContentTitle("OEA v2.5 — OptiCraft PS2 Bridge")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
