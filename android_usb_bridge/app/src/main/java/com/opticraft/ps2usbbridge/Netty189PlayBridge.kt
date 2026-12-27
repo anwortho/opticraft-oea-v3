@@ -770,35 +770,58 @@ class Netty189PlayBridge(
             return
         }
 
-        val skylight = (dimension == 0)
         val sectionDataLen = if (groundUp && size >= 256) size - 256 else size
         val biomeOff = sectionDataLen
 
-        val idsList = ArrayList<ByteArray>()
-        val metasList = ArrayList<ByteArray>()
-        val lightsList = ArrayList<ByteArray>()
-        val skiesList = ArrayList<ByteArray>()
+        val activeSections = ArrayList<Int>()
+        for (sec in 0 until 16) {
+            if (((bitmask ushr sec) and 1) != 0) activeSections.add(sec)
+        }
+        val secCount = activeSections.size
+        val expectedWithSky = secCount * (8192 + 2048 + 2048)
+        val expectedNoSky = secCount * (8192 + 2048)
+        val hasSky = when (sectionDataLen) {
+            expectedWithSky -> true
+            expectedNoSky -> false
+            else -> (dimension == 0)
+        }
+
+        val idsList = ArrayList<ByteArray>(secCount)
+        val metasList = ArrayList<ByteArray>(secCount)
+        val lightsList = ArrayList<ByteArray>(secCount)
+        val skiesList = ArrayList<ByteArray>(secCount)
         val addList = ArrayList<ByteArray>()
         var actualMask = 0
         var addMask = 0
-        var off = 0
 
-        for (sec in 0 until 16) {
-            if (((bitmask ushr sec) and 1) == 0) continue
-            val need = 8192 + 2048 + if (skylight) 2048 else 0
-            if (off + need > sectionDataLen) break
+        // Minecraft 1.8.9 (proto 47) is PLANAR across all present sections:
+        // [ALL 8192B LE u16 block arrays] [ALL 2048B blockLight arrays] [ALL 2048B skyLight arrays] [256B biomes]
+        val blocksBase = 0
+        val lightsBase = blocksBase + secCount * 8192
+        val skiesBase = lightsBase + secCount * 2048
+
+        if (lightsBase > sectionDataLen) {
+            UsbBridgeService.addLog("تشانك ناقص ($cx,$cz): len=$sectionDataLen mask=$bitmask")
+            return
+        }
+
+        for ((idx, sec) in activeSections.withIndex()) {
+            val blockOff = blocksBase + idx * 8192
+            val lightOff = lightsBase + idx * 2048
+            val skyOff = skiesBase + idx * 2048
+            if (blockOff + 8192 > sectionDataLen) break
             actualMask = actualMask or (1 shl sec)
 
             val ids = ByteArray(4096)
             val highNib = IntArray(4096)
             val metaBuf = ByteArray(2048)
             var hasHigh = false
+            var p = blockOff
 
             for (i in 0 until 4096) {
-                // Minecraft 1.8.9 (proto 47) stores block states as LITTLE-ENDIAN unsigned short
-                val lo = data[off].toInt() and 0xFF
-                val hi = data[off + 1].toInt() and 0xFF
-                off += 2
+                val lo = data[p].toInt() and 0xFF
+                val hi = data[p + 1].toInt() and 0xFF
+                p += 2
                 val v = (hi shl 8) or lo
                 val id = v ushr 4
                 val meta = v and 0xF
@@ -813,9 +836,14 @@ class Netty189PlayBridge(
                     metaBuf[i ushr 1] = (metaBuf[i ushr 1].toInt() or (meta shl 4)).toByte()
                 }
             }
-            val lightBuf = data.copyOfRange(off, off + 2048); off += 2048
-            val skyBuf = if (skylight && off + 2048 <= sectionDataLen) {
-                val b = data.copyOfRange(off, off + 2048); off += 2048; b
+
+            val lightBuf = if (lightOff + 2048 <= sectionDataLen) {
+                data.copyOfRange(lightOff, lightOff + 2048)
+            } else {
+                ByteArray(2048) { 0xFF.toByte() }
+            }
+            val skyBuf = if (hasSky && skyOff + 2048 <= sectionDataLen) {
+                data.copyOfRange(skyOff, skyOff + 2048)
             } else {
                 ByteArray(2048) { 0xFF.toByte() }
             }
@@ -835,6 +863,8 @@ class Netty189PlayBridge(
                 addList.add(add)
             }
         }
+
+        if (actualMask == 0) return
 
         // Exact Minecraft 1.2.5 (0x33) PLANAR order: ALL IDs, ALL METAs, ALL LIGHTs, ALL SKYs, ALL ADDs, BIOME
         val rawOut = ByteArrayOutputStream(sectionDataLen + 256)

@@ -191,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             addAction(ACTION_USB_PERMISSION)
             addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
         }
-        ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
 
         handleAccessoryIntent(intent)
     }
@@ -229,15 +229,26 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             intent?.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
         }
-        val target = attached ?: usbManager.accessoryList?.firstOrNull() ?: return
+        val list = usbManager.accessoryList
+        val target = attached ?: list?.firstOrNull()
+        if (target == null) {
+            if (!UsbBridgeService.isConnected.get()) {
+                UsbBridgeService.addLog("لم يُكتشف ملحق PS2 USB (تأكد من الكابل/AOA)")
+            }
+            return
+        }
 
         if (usbManager.hasPermission(target)) {
             startBridgeService(target)
         } else {
-            val pi = PendingIntent.getBroadcast(
-                this, 0, Intent(ACTION_USB_PERMISSION),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val permFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val permIntent = Intent(ACTION_USB_PERMISSION).apply {
+                setPackage(packageName)
+            }
+            val pi = PendingIntent.getBroadcast(this, 0, permIntent, permFlags)
+            UsbBridgeService.statusText.set("جاري طلب إذن USB...")
+            UsbBridgeService.addLog("تم اكتشاف PS2 — طلب إذن USB")
             usbManager.requestPermission(target, pi)
         }
     }
@@ -253,6 +264,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         uiHandler.post(uiRefresh)
+        if (!UsbBridgeService.isConnected.get()) handleAccessoryIntent(intent)
     }
 
     override fun onPause() {

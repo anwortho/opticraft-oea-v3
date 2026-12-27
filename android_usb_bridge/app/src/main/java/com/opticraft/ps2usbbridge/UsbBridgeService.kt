@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * OEA v2.7 USB AOA Bridge Service:
+ * OEA v2.8 USB AOA Bridge Service:
  * - Auto-reaper for stuck pending/idle sockets (prevents 8/8 lockup!)
  * - High-throughput tunable USB chunk size (384 / 512 / 1024 / 1400 B)
  * - Tunable TCP RX buffer (2KB / 4KB / 8KB / 16KB) & timeouts
@@ -179,9 +179,9 @@ class UsbBridgeService : Service() {
         usbOut = FileOutputStream(descriptor.fileDescriptor)
         running.set(true)
         isConnected.set(true)
-        statusText.set("OEA v2.7 متصل — سرعة عالية")
+        statusText.set("OEA v2.8 متصل — سرعة عالية")
         addLog("تم الاتصال بـ PS2 (Chunk ${usbChunkSize.get()}B)")
-        updateNotification("OEA v2.7 متصل — جاهز للعب")
+        updateNotification("OEA v2.8 متصل — جاهز للعب")
 
         // Auto-reap stuck pending sockets older than 8s so 8/8 can never lock up
         reaper = Executors.newSingleThreadScheduledExecutor().also { sch ->
@@ -570,7 +570,7 @@ class UsbBridgeService : Service() {
 
     private fun buildNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("OEA v2.7 — OptiCraft PS2 Bridge")
+            .setContentTitle("OEA v2.8 — OptiCraft PS2 Bridge")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
