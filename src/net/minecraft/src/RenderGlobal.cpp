@@ -757,9 +757,7 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 			// read as "other players are invisible" on PS2.
 			float radius = 1.0e9f;
 #if PLATFORM_LIMIT_ENTITY_RENDER_DISTANCE
-			radius = entity1->isPlayer()
-				? PLATFORM_PLAYER_RENDER_RADIUS_BLOCKS
-				: PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
+			radius = worldObj->multiplayerWorld ? (entity1->isPlayer() ? 96.0f : 64.0f) : (entity1->isPlayer() ? PLATFORM_PLAYER_RENDER_RADIUS_BLOCKS : PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS);
 #endif
 			if (PocketOptimizations::enabled())
 			{
@@ -799,7 +797,7 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		// visible through the temporary terrain hole. Reuse the section visibility
 		// result computed for the opaque terrain pass so occluded sections also avoid
 		// the expensive animated-model submission.
-		if (entity1 != mc->renderViewEntity && !entity1->ignoreFrustumCheck)
+		if (entity1 != mc->renderViewEntity && !entity1->ignoreFrustumCheck && !entity1->isPlayer() && !worldObj->multiplayerWorld)
 		{
 			const int_t sectionX = JavaArithmetic::intShr(MathHelper::floor_double(entity1->posX), 4);
 			const int_t sectionY = JavaArithmetic::intShr(MathHelper::floor_double(entity1->posY), 4);
@@ -822,7 +820,7 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		// frustum survivors pay for a cast, and never touches the F3
 		// counters -- vanilla counts neither frustum-rejected entities
 		// nor these.
-		if (entityOcclusionCache.isEntityOccluded(worldObj, entity1,
+		if (!entity1->isPlayer() && !worldObj->multiplayerWorld && entityOcclusionCache.isEntityOccluded(worldObj, entity1,
 			vec3d->xCoord, vec3d->yCoord, vec3d->zCoord))
 		{
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
