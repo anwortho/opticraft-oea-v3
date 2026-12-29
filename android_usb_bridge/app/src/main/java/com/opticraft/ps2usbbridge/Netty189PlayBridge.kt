@@ -459,7 +459,7 @@ class Netty189PlayBridge(
                 val out = ByteArrayOutputStream()
                 val d = DataOutputStream(out)
                 d.writeByte(0x09)
-                d.writeByte(dimension and 0xFF)
+                d.writeInt(dimension)
                 d.writeByte(difficulty)
                 d.writeByte(mode)
                 d.writeShort(256)
