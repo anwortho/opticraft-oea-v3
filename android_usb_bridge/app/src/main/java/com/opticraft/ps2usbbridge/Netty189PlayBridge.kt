@@ -405,7 +405,7 @@ class Netty189PlayBridge(
                 dimension = r.readByte().toInt()
                 val difficulty = r.readUnsignedByte()
                 val maxPlayers = r.readUnsignedByte()
-                val level = readStr189(r).ifEmpty { "default" }
+                val level = sanitize125(readStr189(r), 16).ifEmpty { "default" }
 
                 val out = ByteArrayOutputStream()
                 val d = DataOutputStream(out)
@@ -421,8 +421,11 @@ class Netty189PlayBridge(
                 sendToPs2(out.toByteArray())
             }
             0x02 -> { // Chat
-                val text = chatToText(readStr189(r)).take(119)
-                sendToPs2(encode125StringPacket(0x03, text))
+                val rawChat = chatToText(readStr189(r))
+                val text = sanitize125(rawChat, 100)
+                if (text.isNotEmpty()) {
+                    sendToPs2(encode125StringPacket(0x03, text))
+                }
             }
             0x03 -> { // Time
                 r.readLong() // world age
@@ -452,7 +455,7 @@ class Netty189PlayBridge(
                 dimension = r.readInt()
                 val difficulty = r.readUnsignedByte()
                 val mode = r.readUnsignedByte() and 0x07
-                val level = readStr189(r).ifEmpty { "default" }
+                val level = sanitize125(readStr189(r), 16).ifEmpty { "default" }
                 val out = ByteArrayOutputStream()
                 val d = DataOutputStream(out)
                 d.writeByte(0x09)
@@ -497,7 +500,7 @@ class Netty189PlayBridge(
                     val x = r.readInt(); val y = r.readInt(); val z = r.readInt()
                     val yaw = r.readByte(); val pitch = r.readByte()
                     val held = r.readShort().toInt()
-                    val name = (uuidToName[uuid] ?: "Player$peid").take(16)
+                    val name = sanitize125(uuidToName[uuid] ?: "Player$peid", 16).ifEmpty { "Player" }
                     val out = ByteArrayOutputStream()
                     val d = DataOutputStream(out)
                     d.writeByte(0x14)
@@ -916,7 +919,7 @@ class Netty189PlayBridge(
                     if (r.readBoolean()) readStr189(r)
                     val out = ByteArrayOutputStream()
                     val d = DataOutputStream(out)
-                    d.writeByte(0xC9); writeStr125(d, name.take(16)); d.writeBoolean(true); d.writeShort(0)
+                    d.writeByte(0xC9); writeStr125(d, sanitize125(name, 16).ifEmpty { "Player" }); d.writeBoolean(true); d.writeShort(0)
                     sendToPs2(out.toByteArray())
                 }
                 1, 2 -> readVarInt(r)
@@ -925,7 +928,7 @@ class Netty189PlayBridge(
                     val name = uuidToName.remove(uuid) ?: "?"
                     val out = ByteArrayOutputStream()
                     val d = DataOutputStream(out)
-                    d.writeByte(0xC9); writeStr125(d, name.take(16)); d.writeBoolean(false); d.writeShort(0)
+                    d.writeByte(0xC9); writeStr125(d, sanitize125(name, 16).ifEmpty { "Player" }); d.writeBoolean(false); d.writeShort(0)
                     sendToPs2(out.toByteArray())
                 }
             }
@@ -1027,7 +1030,7 @@ class Netty189PlayBridge(
 
     private fun sendKick(reason: String) {
         UsbBridgeService.addLog("طرد/فصل: ${reason.take(40)}")
-        sendToPs2(encode125StringPacket(0xFF, reason.take(100)))
+        sendToPs2(encode125StringPacket(0xFF, sanitize125(reason, 90)))
     }
 
     private fun send189(id: Int, body: (ByteArrayOutputStream) -> Unit) {
@@ -1136,19 +1139,36 @@ class Netty189PlayBridge(
         return intArrayOf(x, y, z)
     }
 
+        private fun sanitize125(raw: String, maxLen: Int): String {
+        val sb = StringBuilder(minOf(raw.length, maxLen))
+        for (ch in raw) {
+            // Keep printable Basic Multilingual Plane chars (avoid surrogate pairs / emojis / control chars)
+            if (ch.code in 0x20..0xD7FF && ch != '\n' && ch != '\r') {
+                sb.append(ch)
+                if (sb.length >= maxLen) break
+            } else if (ch == '§') {
+                sb.append(ch)
+                if (sb.length >= maxLen) break
+            }
+        }
+        return sb.toString()
+    }
+
     private fun encode125StringPacket(pid: Int, s: String): ByteArray {
-        val u = s.toByteArray(StandardCharsets.UTF_16BE)
+        val safe = sanitize125(s, if (pid == 0x03) 100 else 90)
+        val u = safe.toByteArray(StandardCharsets.UTF_16BE)
         val out = ByteArrayOutputStream(3 + u.size)
         out.write(pid)
-        out.write((s.length ushr 8) and 0xFF)
-        out.write(s.length and 0xFF)
+        out.write((safe.length ushr 8) and 0xFF)
+        out.write(safe.length and 0xFF)
         out.write(u)
         return out.toByteArray()
     }
 
     private fun writeStr125(d: DataOutputStream, s: String) {
-        d.writeShort(s.length)
-        d.write(s.toByteArray(StandardCharsets.UTF_16BE))
+        val safe = sanitize125(s, 16)
+        d.writeShort(safe.length)
+        d.write(safe.toByteArray(StandardCharsets.UTF_16BE))
     }
 
     private fun readStr125(inp: DataInputStream): String {
