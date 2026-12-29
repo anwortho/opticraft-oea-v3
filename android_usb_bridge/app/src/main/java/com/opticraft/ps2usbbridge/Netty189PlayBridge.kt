@@ -511,25 +511,28 @@ class Netty189PlayBridge(
                     d.writeShort(if (isValidItem125(held)) held else 0)
                     sendToPs2(out.toByteArray())
                     UsbBridgeService.translatedPackets.incrementAndGet()
-                    UsbBridgeService.addLog("ظهور لاعب: $name")
+                    UsbBridgeService.addLog("لاعب/NPC: $name")
                 }
             }
             0x0F -> { // Spawn Mob -> 1.2.5 Mob Spawn (0x18)
                 if (UsbBridgeService.translateEntities.get() && !UsbBridgeService.lowRamMode.get()) {
                     val meid = readVarInt(r)
-                    val mtype = r.readUnsignedByte()
+                    val rawType = r.readUnsignedByte()
+                    val mtype = mapMob189To125(rawType)
                     val x = r.readInt(); val y = r.readInt(); val z = r.readInt()
                     val yaw = r.readByte(); val pitch = r.readByte(); val headYaw = r.readByte()
-                    val out = ByteArrayOutputStream(22)
-                    val d = DataOutputStream(out)
-                    d.writeByte(0x18)
-                    d.writeInt(meid)
-                    d.writeByte(mtype)
-                    d.writeInt(x); d.writeInt(y); d.writeInt(z)
-                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt()); d.writeByte(headYaw.toInt())
-                    d.writeByte(0x7F) // end-of-metadata sentinel
-                    sendToPs2(out.toByteArray())
-                    UsbBridgeService.translatedPackets.incrementAndGet()
+                    if (mtype >= 0) {
+                        val out = ByteArrayOutputStream(22)
+                        val d = DataOutputStream(out)
+                        d.writeByte(0x18)
+                        d.writeInt(meid)
+                        d.writeByte(mtype)
+                        d.writeInt(x); d.writeInt(y); d.writeInt(z)
+                        d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt()); d.writeByte(headYaw.toInt())
+                        d.writeByte(0x7F) // end-of-metadata sentinel
+                        sendToPs2(out.toByteArray())
+                        UsbBridgeService.translatedPackets.incrementAndGet()
+                    }
                 }
             }
             0x13 -> { // Destroy Entities -> 1.2.5 Destroy Entity (0x1D)
@@ -545,8 +548,8 @@ class Netty189PlayBridge(
                     UsbBridgeService.translatedPackets.incrementAndGet()
                 }
             }
-            0x15 -> { // Entity Relative Move -> 0x1F
-                if (UsbBridgeService.translateEntities.get()) {
+            0x15 -> { // Entity Relative Move -> 0x1F (throttled for PS2 responsiveness)
+                if (UsbBridgeService.translateEntities.get() && ((entityMoveSkip++ and 1) == 0)) {
                     val eeid = readVarInt(r)
                     val dx = r.readByte(); val dy = r.readByte(); val dz = r.readByte()
                     val out = ByteArrayOutputStream(8)
@@ -556,16 +559,7 @@ class Netty189PlayBridge(
                     sendToPs2(out.toByteArray())
                 }
             }
-            0x16 -> { // Entity Look -> 0x20
-                if (UsbBridgeService.translateEntities.get()) {
-                    val eeid = readVarInt(r)
-                    val yaw = r.readByte(); val pitch = r.readByte()
-                    val out = ByteArrayOutputStream(7)
-                    val d = DataOutputStream(out)
-                    d.writeByte(0x20); d.writeInt(eeid)
-                    d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
-                    sendToPs2(out.toByteArray())
-                }
+            0x16 -> { // Entity Look -> dropped to reduce PS2 lobby lag
             }
             0x17 -> { // Entity Look & Rel Move -> 0x21
                 if (UsbBridgeService.translateEntities.get()) {
@@ -593,15 +587,7 @@ class Netty189PlayBridge(
                     sendToPs2(out.toByteArray())
                 }
             }
-            0x19 -> { // Entity Head Look -> 0x23
-                if (UsbBridgeService.translateEntities.get()) {
-                    val eeid = readVarInt(r)
-                    val head = r.readByte()
-                    val out = ByteArrayOutputStream(6)
-                    val d = DataOutputStream(out)
-                    d.writeByte(0x23); d.writeInt(eeid); d.writeByte(head.toInt())
-                    sendToPs2(out.toByteArray())
-                }
+            0x19 -> { // Entity Head Look -> dropped to reduce PS2 lobby lag
             }
             0x1A -> { // Entity Status (hurt/death flash) -> 0x26
                 if (UsbBridgeService.translateEntities.get()) {
@@ -626,9 +612,8 @@ class Netty189PlayBridge(
                     val lx = (hpos ushr 12) and 0xF
                     val lz = (hpos ushr 8) and 0xF
                     val ly = hpos and 0xFF
-                    val bid = (stateId ushr 4) and 0xFF
-                    val meta = stateId and 0xF
-                    val packed = (lx shl 28) or (lz shl 24) or (ly shl 16) or (bid shl 4) or meta
+                    val mapped = mapBlock189To125(stateId ushr 4, stateId and 0xF)
+                    val packed = (lx shl 28) or (lz shl 24) or (ly shl 16) or mapped
                     records.write((packed ushr 24) and 0xFF)
                     records.write((packed ushr 16) and 0xFF)
                     records.write((packed ushr 8) and 0xFF)
@@ -644,8 +629,9 @@ class Netty189PlayBridge(
             0x23 -> { // Single Block Change
                 val pos = decodePos189(r.readLong())
                 val stateId = readVarInt(r)
-                val bid = (stateId ushr 4) and 0xFF
-                val meta = stateId and 0xF
+                val mapped = mapBlock189To125(stateId ushr 4, stateId and 0xF)
+                val bid = mapped ushr 4
+                val meta = mapped and 0xF
                 val out = ByteArrayOutputStream(12)
                 val d = DataOutputStream(out)
                 d.writeByte(0x35)
@@ -826,13 +812,10 @@ class Netty189PlayBridge(
                 val hi = data[p + 1].toInt() and 0xFF
                 p += 2
                 val v = (hi shl 8) or lo
-                val id = v ushr 4
-                val meta = v and 0xF
+                val mapped = mapBlock189To125(v ushr 4, v and 0xF)
+                val id = mapped ushr 4
+                val meta = mapped and 0xF
                 ids[i] = (id and 0xFF).toByte()
-                if (id > 255) {
-                    hasHigh = true
-                    highNib[i] = (id ushr 8) and 0xF
-                }
                 if ((i and 1) == 0) {
                     metaBuf[i ushr 1] = meta.toByte()
                 } else {
@@ -1139,7 +1122,88 @@ class Netty189PlayBridge(
         return intArrayOf(x, y, z)
     }
 
-        private fun sanitize125(raw: String, maxLen: Int): String {
+        private var entityMoveSkip = 0
+
+    private fun mapBlock189To125(id: Int, meta: Int): Int {
+        // Return packed (mappedId shl 4) or mappedMeta using only valid 1.2.5 IDs (0..124)
+        var mid = id
+        var mm = meta and 0xF
+        when (id) {
+            95 -> { mid = 20; mm = 0 }        // Stained Glass -> Glass
+            125 -> { mid = 5; mm = meta and 3 } // Double Wood Slab -> Planks
+            126 -> { mid = 44; mm = 2 }       // Wood Slab -> Stone/Wood Slab
+            127 -> { mid = 18; mm = 0 }       // Cocoa -> Leaves
+            128 -> { mid = 24; mm = 0 }       // Sandstone Stairs -> Sandstone
+            129 -> { mid = 56; mm = 0 }       // Emerald Ore -> Diamond Ore
+            130 -> { mid = 54; mm = 0 }       // Ender Chest -> Chest
+            131 -> { mid = 69; mm = 0 }       // Tripwire Hook -> Lever
+            132 -> { mid = 0; mm = 0 }        // Tripwire -> Air
+            133 -> { mid = 57; mm = 0 }       // Emerald Block -> Diamond Block
+            134, 135, 136 -> { mid = 53; mm = meta and 3 } // Wood Stairs -> Oak Stairs
+            137 -> { mid = 42; mm = 0 }       // Command Block -> Iron Block
+            138 -> { mid = 89; mm = 0 }       // Beacon -> Glowstone
+            139 -> { mid = 85; mm = 0 }       // Cobble Wall -> Fence
+            140 -> { mid = 38; mm = 0 }       // Flower Pot -> Rose
+            141 -> { mid = 59; mm = meta and 7 } // Carrots -> Wheat
+            142 -> { mid = 59; mm = meta and 7 } // Potatoes -> Wheat
+            143 -> { mid = 77; mm = meta }    // Wood Button -> Stone Button
+            144 -> { mid = 0; mm = 0 }        // Skull -> Air
+            145 -> { mid = 42; mm = 0 }       // Anvil -> Iron Block
+            146 -> { mid = 54; mm = 0 }       // Trapped Chest -> Chest
+            147, 148 -> { mid = 70; mm = 0 }  // Weighted Plate -> Pressure Plate
+            149, 150 -> { mid = 93; mm = 0 }  // Comparator -> Repeater
+            151 -> { mid = 44; mm = 0 }       // Daylight Sensor -> Slab
+            152 -> { mid = 42; mm = 0 }       // Redstone Block -> Iron Block
+            153 -> { mid = 87; mm = 0 }       // Quartz Ore -> Netherrack
+            154 -> { mid = 61; mm = 0 }       // Hopper -> Furnace
+            155 -> { mid = 42; mm = 0 }       // Quartz Block -> Iron Block
+            156 -> { mid = 44; mm = 0 }       // Quartz Stairs -> Slab
+            157 -> { mid = 27; mm = 0 }       // Activator Rail -> Powered Rail
+            158 -> { mid = 23; mm = 0 }       // Dropper -> Dispenser
+            159 -> { mid = 35; mm = meta }    // Stained Clay -> Wool (keeps color!)
+            160 -> { mid = 102; mm = 0 }      // Stained Glass Pane -> Glass Pane
+            161 -> { mid = 18; mm = meta and 3 } // Leaves2 -> Leaves
+            162 -> { mid = 17; mm = meta and 3 } // Log2 -> Log
+            163, 164 -> { mid = 53; mm = meta and 3 } // Acacia/Dark Oak Stairs -> Oak Stairs
+            165 -> { mid = 35; mm = 5 }       // Slime Block -> Lime Wool
+            166 -> { mid = 0; mm = 0 }        // Barrier -> Air
+            167 -> { mid = 96; mm = meta }    // Iron Trapdoor -> Trapdoor
+            168 -> { mid = 98; mm = 0 }       // Prismarine -> Stone Brick
+            169 -> { mid = 89; mm = 0 }       // Sea Lantern -> Glowstone
+            170 -> { mid = 35; mm = 4 }       // Hay Block -> Yellow Wool
+            171 -> { mid = 0; mm = 0 }        // Carpet -> Air (avoids solid block glitch)
+            172 -> { mid = 82; mm = 0 }       // Hardened Clay -> Clay
+            173 -> { mid = 49; mm = 0 }       // Coal Block -> Obsidian
+            174 -> { mid = 79; mm = 0 }       // Packed Ice -> Ice
+            175 -> { mid = 31; mm = 1 }       // Double Plant -> Tall Grass
+            176, 177 -> { mid = 63; mm = 0 }  // Banner -> Sign Post
+            178 -> { mid = 44; mm = 0 }       // Inv Daylight Sensor -> Slab
+            179, 180 -> { mid = 24; mm = 0 }  // Red Sandstone -> Sandstone
+            181 -> { mid = 43; mm = 1 }       // Double Red Sandstone Slab
+            182 -> { mid = 44; mm = 1 }       // Red Sandstone Slab
+            183, 184, 185, 186, 187 -> { mid = 107; mm = meta } // Fence Gates
+            188, 189, 190, 191, 192 -> { mid = 85; mm = 0 }     // Fences
+            193, 194, 195, 196, 197 -> { mid = 64; mm = meta }  // Wood Doors
+            else -> if (id > 124) { mid = 1; mm = 0 }           // Fallback -> Stone
+        }
+        return (mid shl 4) or mm
+    }
+
+    private fun mapMob189To125(mtype: Int): Int {
+        return when (mtype) {
+            30 -> -1     // Armor Stand (not a mob in 1.2.5 — skip to avoid lobby clutter)
+            64 -> 58     // Wither -> Enderman
+            65 -> -1     // Bat -> skip
+            66 -> 120    // Witch -> Villager
+            67 -> 60     // Endermite -> Silverfish
+            68 -> 94     // Guardian -> Squid
+            100 -> 92    // Horse -> Cow
+            101 -> 90    // Rabbit -> Pig
+            else -> if (mtype in 50..120) mtype else -1
+        }
+    }
+
+    private fun sanitize125(raw: String, maxLen: Int): String {
         val sb = StringBuilder(minOf(raw.length, maxLen))
         for (ch in raw) {
             // Keep printable Basic Multilingual Plane chars (avoid surrogate pairs / emojis / control chars)
