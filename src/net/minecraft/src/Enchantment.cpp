@@ -40,6 +40,20 @@ Enchantment *Enchantment::power = nullptr;
 Enchantment *Enchantment::punch = nullptr;
 Enchantment *Enchantment::flame = nullptr;
 Enchantment *Enchantment::infinity = nullptr;
+Enchantment *Enchantment::lunge = nullptr;
+
+namespace {
+class EnchantmentLunge : public Enchantment {
+public:
+    EnchantmentLunge(int id, int itemWeight)
+        : Enchantment(id, itemWeight, EnumEnchantmentType::weapon) {
+        setName("lunge");
+    }
+    int getMaxLevel() const override { return 3; }
+    int getMinEnchantability(int level) const override { return 5 + (level - 1) * 10; }
+    int getMaxEnchantability(int level) const override { return getMinEnchantability(level) + 25; }
+};
+}
 
 Enchantment::Enchantment(int id, int itemWeight, EnumEnchantmentType enchantmentType)
     : effectId(id), type(enchantmentType), weight(itemWeight)
@@ -93,6 +107,7 @@ void Enchantment::initEnchantments()
     punch = new EnchantmentArrowKnockback(49, 2);
     flame = new EnchantmentArrowFire(50, 2);
     infinity = new EnchantmentArrowInfinite(51, 1);
+    lunge = new EnchantmentLunge(60, 5);
 }
 
 void Enchantment::cleanup()
@@ -106,5 +121,5 @@ void Enchantment::cleanup()
     respiration = aquaAffinity = nullptr;
     sharpness = smite = baneOfArthropods = knockback = fireAspect = looting = nullptr;
     efficiency = silkTouch = unbreaking = fortune = nullptr;
-    power = punch = flame = infinity = nullptr;
+    power = punch = flame = infinity = lunge = nullptr;
 }

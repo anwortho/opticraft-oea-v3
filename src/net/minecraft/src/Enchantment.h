@@ -50,6 +50,7 @@ public:
     static Enchantment *punch;
     static Enchantment *flame;
     static Enchantment *infinity;
+    static Enchantment *lunge;
 
     const int effectId;
     EnumEnchantmentType type;

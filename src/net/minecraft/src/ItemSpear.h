@@ -2,8 +2,11 @@
 
 #include "ItemSword.h"
 
-// 26.3's spear is a melee weapon without the sword's right-click block.
-// 1.2.5 has no attack cooldown/reach, so it keeps sword damage and durability.
+// Melee Spear (distinct from Trident: NOT thrown).
+// Supports two combat mechanics:
+// 1. Lunge dash on releasing a charged Use press (stronger with Lunge enchantment).
+// 2. Couched Lance stance while holding Use: damage scales with relative closing
+//    speed between player and target (faster dash or enemy rushing into the spear).
 class ItemSpear : public ItemSword
 {
 public:
@@ -12,4 +15,6 @@ public:
     EnumAction getItemUseAction(ItemStack *itemstack) override;
     int getMaxItemUseDuration(ItemStack *itemstack) override;
     ItemStack *onItemRightClick(ItemStack *itemstack, World *world, EntityPlayer *entityplayer) override;
+    void onPlayerStoppedUsing(ItemStack *itemstack, World *world, EntityPlayer *entityplayer, int timeLeft) override;
+    bool hitEntity(ItemStack *itemstack, EntityLiving *target, EntityLiving *attacker) override;
 };

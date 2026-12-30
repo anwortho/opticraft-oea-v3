@@ -8,6 +8,8 @@
 
 #include "Block.h"
 #include "CraftingManager.h"
+#include "Enchantment.h"
+#include "EnchantmentHelper.h"
 #include "EnumArmorMaterial.h"
 #include "EnumToolMaterial.h"
 #include "FurnaceRecipes.h"
@@ -75,6 +77,26 @@ int s_signTextureIds[12] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 int s_armorTextureIds[4] = {-1, -1, -1, -1};
 int s_merchantRetryCooldown = 0;
 Item *s_craftItems[kNewFeatureCraftItemCount] = {};
+Item *s_enchantedBook = nullptr;
+constexpr int kEnchantedBookRawId = 2055;
+constexpr int kEnchantedBookShiftedId = 256 + kEnchantedBookRawId;
+
+class ItemEnchantedBook : public Item
+{
+public:
+    explicit ItemEnchantedBook(int id)
+        : Item(id)
+    {
+        setMaxStackSize(1);
+        setIconCoord(11, 3);
+        setItemName("enchanted_book");
+    }
+
+    bool hasEffect(ItemStack *) override
+    {
+        return true;
+    }
+};
 bool s_xrayBlock[Block::BLOCK_REGISTRY_SIZE] = {};
 bool s_xrayTableBuilt = false;
 const char *const kSignKeys[12] = {
@@ -559,6 +581,11 @@ void registerItems()
         }
     }
 
+    // Enchanted Book (uses vanilla book icon with enchanted glint; stores
+    // real NBT enchantments via ItemStack::addEnchantment).
+    if (s_enchantedBook == nullptr)
+        s_enchantedBook = new ItemEnchantedBook(kEnchantedBookRawId);
+
     // Main copper/netherite items. The internal ids are above the bed/sign
     // range, so their shifted item ids do not collide with vanilla items.
     for (int i = 0; i < kNewFeatureCraftItemCount; ++i)
@@ -750,6 +777,29 @@ void addRecipes(CraftingManager *manager)
         FurnaceRecipes::smelting()->addSmelting(rawCopper->shiftedIndex, new ItemStack(copperIngot));
     if (Block::oreCopper != nullptr && copperIngot != nullptr)
         FurnaceRecipes::smelting()->addSmelting(Block::oreCopper->blockID, new ItemStack(copperIngot));
+    // Enchanted Book recipes (survival-accessible with real enchantments).
+    if (s_enchantedBook != nullptr && Item::book != nullptr)
+    {
+        if (Enchantment::lunge != nullptr && Item::feather != nullptr)
+        {
+            ItemStack *lungeBook = new ItemStack(s_enchantedBook, 1);
+            lungeBook->addEnchantment(Enchantment::lunge, 1);
+            manager->addShapelessRecipe(lungeBook, { Item::book, Item::feather });
+        }
+        if (Enchantment::sharpness != nullptr && Item::flint != nullptr)
+        {
+            ItemStack *sharpBook = new ItemStack(s_enchantedBook, 1);
+            sharpBook->addEnchantment(Enchantment::sharpness, 1);
+            manager->addShapelessRecipe(sharpBook, { Item::book, Item::flint });
+        }
+        if (Enchantment::unbreaking != nullptr && Item::ingotIron != nullptr)
+        {
+            ItemStack *unbreakBook = new ItemStack(s_enchantedBook, 1);
+            unbreakBook->addEnchantment(Enchantment::unbreaking, 1);
+            manager->addShapelessRecipe(unbreakBook, { Item::book, Item::ingotIron });
+        }
+    }
+
     if (ancientDebris != nullptr && netheriteScrap != nullptr)
         FurnaceRecipes::smelting()->addSmelting(ancientDebris->blockID, new ItemStack(netheriteScrap));
 }
@@ -763,6 +813,11 @@ int rawCopperItemId()
 {
     Item *item = findCraftItem("raw_copper");
     return item != nullptr ? item->shiftedIndex : 0;
+}
+
+int enchantedBookItemId()
+{
+    return s_enchantedBook != nullptr ? s_enchantedBook->shiftedIndex : kEnchantedBookShiftedId;
 }
 
 int textureId()
@@ -1011,11 +1066,14 @@ bool isNewFeatureItem(int itemId)
     return (itemId >= 0 && itemId < 256 && isNewFeatureBlock(itemId)) ||
            (itemId >= kNewFeatureAtlas2FirstId && itemId <= kNewFeatureAtlas2LastId) ||
            isStairDisplayBlock(itemId) || isCraftItem(itemId) ||
+           itemId == kEnchantedBookShiftedId ||
            (itemId >= 2256 && itemId <= 2283);
 }
 
 const char *translatedName(const std::string &key, bool spanish)
 {
+    if (key == "enchanted_book")
+        return spanish ? "Libro encantado" : "Enchanted Book";
     for (int i = 0; i < kNewFeatureDefCount; ++i)
     {
         const NewFeatureDef &def = kNewFeatureDefs[i];
@@ -1033,10 +1091,9 @@ const char *translatedName(const std::string &key, bool spanish)
 
 bool enabledForWorld(World *world)
 {
-    if (world == nullptr)
-        return false;
-    WorldInfo *info = world->getWorldInfo();
-    return info != nullptr && info->isNewFeaturesEnabled();
+    // Unlock New Features in all Singleplayer worlds and Multiplayer servers
+    // whenever newfeatures.pak is present beside the ELF.
+    return world != nullptr && s_assetsReady;
 }
 
 bool enabledForCurrentWorld()

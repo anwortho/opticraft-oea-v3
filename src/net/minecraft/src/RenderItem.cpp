@@ -354,7 +354,9 @@ void RenderItem::drawItemIntoGui(FontRenderer* fontrenderer, RenderEngine* rende
     } else if (k >= 0) {
         renderDisable(RenderCapability::Lighting);
         if (i < 256) {
-            renderengine->bindTexture(renderengine->getTexture("/terrain.png"));
+            Block* block = (i >= 0 && i < Block::BLOCK_REGISTRY_SIZE) ? Block::blocksList[i] : nullptr;
+            const int blockTexture = NewFeatures::textureForBlock(renderengine, block);
+            renderengine->bindTexture(blockTexture > 0 ? blockTexture : renderengine->getTexture("/terrain.png"));
         } else {
             const int itemTexture = NewFeatures::textureForItem(renderengine, item);
             renderengine->bindTexture(itemTexture > 0 ? itemTexture : renderengine->getTexture("/gui/items.png"));
@@ -373,6 +375,9 @@ void RenderItem::drawItemIntoGui(FontRenderer* fontrenderer, RenderEngine* rende
 }
 
 void RenderItem::renderItemIntoGUI(FontRenderer* fontrenderer, RenderEngine* renderengine, ItemStack* itemstack, int i, int j) {
+    if (NewFeatures::available()) {
+        NewFeatures::ensureAssets(renderengine);
+    }
     if (itemstack == nullptr || !itemstack->isValid()) {
         return;
     }

@@ -42,6 +42,7 @@ void addRecipes(CraftingManager *manager);
 
 bool available();
 int rawCopperItemId();
+int enchantedBookItemId();
 int textureId();
 int textureId2();
 // 26.3 merchant GUI atlas (assets/gui/merchant.png), or -1 when the pak
