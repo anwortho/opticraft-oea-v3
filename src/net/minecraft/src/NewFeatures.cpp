@@ -8,9 +8,12 @@
 
 #include "Block.h"
 #include "CraftingManager.h"
+#include <cmath>
 #include "Enchantment.h"
 #include "EnchantmentHelper.h"
+#include "EntityPlayer.h"
 #include "EnumArmorMaterial.h"
+#include "InventoryPlayer.h"
 #include "EnumToolMaterial.h"
 #include "FurnaceRecipes.h"
 #include "GameResources.h"
@@ -78,8 +81,16 @@ int s_armorTextureIds[4] = {-1, -1, -1, -1};
 int s_merchantRetryCooldown = 0;
 Item *s_craftItems[kNewFeatureCraftItemCount] = {};
 Item *s_enchantedBook = nullptr;
+Item *s_elytra = nullptr;
+Item *s_fireworkRocket = nullptr;
 constexpr int kEnchantedBookRawId = 2055;
 constexpr int kEnchantedBookShiftedId = 256 + kEnchantedBookRawId;
+constexpr int kElytraRawId = 2056;
+constexpr int kElytraShiftedId = 256 + kElytraRawId;
+constexpr int kFireworkRocketRawId = 2057;
+constexpr int kFireworkRocketShiftedId = 256 + kFireworkRocketRawId;
+constexpr double kNfPi = 3.14159265358979323846;
+constexpr double kNfDegToRad = kNfPi / 180.0;
 
 class ItemEnchantedBook : public Item
 {
@@ -95,6 +106,60 @@ public:
     bool hasEffect(ItemStack *) override
     {
         return true;
+    }
+};
+
+class ItemElytra : public ItemArmor
+{
+public:
+    explicit ItemElytra(int id)
+        : ItemArmor(id, EnumArmorMaterial::IRON, 2, 1)
+    {
+        setMaxStackSize(1);
+        setMaxDamage(432);
+        setIconCoord(0, 1);
+        setItemName("elytra");
+    }
+};
+
+class ItemFireworkRocket : public Item
+{
+public:
+    explicit ItemFireworkRocket(int id)
+        : Item(id)
+    {
+        setMaxStackSize(64);
+        setIconCoord(14, 2);
+        setItemName("firework_rocket");
+    }
+
+    ItemStack *onItemRightClick(ItemStack *itemstack, World *, EntityPlayer *player) override
+    {
+        if (player == nullptr || itemstack == nullptr)
+            return itemstack;
+
+        // Firework boost while gliding with Elytra
+        if (!player->onGround && !player->isInWater() && NewFeatures::isWearingElytra(player))
+        {
+            const double yawRad = static_cast<double>(player->rotationYaw) * kNfDegToRad;
+            const double pitchRad = static_cast<double>(player->rotationPitch) * kNfDegToRad;
+            const double cosPitch = std::cos(pitchRad);
+
+            const double dirX = -std::sin(yawRad) * cosPitch;
+            const double dirY = -std::sin(pitchRad);
+            const double dirZ =  std::cos(yawRad) * cosPitch;
+
+            player->motionX = player->motionX * 0.35 + dirX * 1.35;
+            player->motionY = player->motionY * 0.35 + dirY * 1.05 + 0.08;
+            player->motionZ = player->motionZ * 0.35 + dirZ * 1.35;
+            player->fallDistance = 0.0f;
+
+            if (!player->capabilities.isCreativeMode)
+            {
+                --itemstack->stackSize;
+            }
+        }
+        return itemstack;
     }
 };
 bool s_xrayBlock[Block::BLOCK_REGISTRY_SIZE] = {};
@@ -581,10 +646,15 @@ void registerItems()
         }
     }
 
-    // Enchanted Book (uses vanilla book icon with enchanted glint; stores
-    // real NBT enchantments via ItemStack::addEnchantment).
+    // Enchanted Book (vanilla book icon with enchanted glint; real NBT enchants)
     if (s_enchantedBook == nullptr)
         s_enchantedBook = new ItemEnchantedBook(kEnchantedBookRawId);
+
+    // Elytra & Firework Rocket (registered without touching Makefile)
+    if (s_elytra == nullptr)
+        s_elytra = new ItemElytra(kElytraRawId);
+    if (s_fireworkRocket == nullptr)
+        s_fireworkRocket = new ItemFireworkRocket(kFireworkRocketRawId);
 
     // Main copper/netherite items. The internal ids are above the bed/sign
     // range, so their shifted item ids do not collide with vanilla items.
@@ -800,6 +870,16 @@ void addRecipes(CraftingManager *manager)
         }
     }
 
+    // Elytra & Firework Rocket survival recipes
+    if (s_elytra != nullptr && Item::leather != nullptr && Item::feather != nullptr)
+    {
+        manager->addRecipe(new ItemStack(s_elytra, 1), { "L L", "LFL", "F F", 'L', Item::leather, 'F', Item::feather });
+    }
+    if (s_fireworkRocket != nullptr && Item::paper != nullptr && Item::gunpowder != nullptr)
+    {
+        manager->addShapelessRecipe(new ItemStack(s_fireworkRocket, 3), { Item::paper, Item::gunpowder });
+    }
+
     if (ancientDebris != nullptr && netheriteScrap != nullptr)
         FurnaceRecipes::smelting()->addSmelting(ancientDebris->blockID, new ItemStack(netheriteScrap));
 }
@@ -818,6 +898,24 @@ int rawCopperItemId()
 int enchantedBookItemId()
 {
     return s_enchantedBook != nullptr ? s_enchantedBook->shiftedIndex : kEnchantedBookShiftedId;
+}
+
+int elytraItemId()
+{
+    return s_elytra != nullptr ? s_elytra->shiftedIndex : kElytraShiftedId;
+}
+
+int fireworkRocketItemId()
+{
+    return s_fireworkRocket != nullptr ? s_fireworkRocket->shiftedIndex : kFireworkRocketShiftedId;
+}
+
+bool isWearingElytra(EntityPlayer *player)
+{
+    if (player == nullptr || player->inventory == nullptr)
+        return false;
+    ItemStack *chest = player->inventory->armorItemInSlot(2);
+    return chest != nullptr && chest->itemID == kElytraShiftedId;
 }
 
 int textureId()
@@ -1067,6 +1165,8 @@ bool isNewFeatureItem(int itemId)
            (itemId >= kNewFeatureAtlas2FirstId && itemId <= kNewFeatureAtlas2LastId) ||
            isStairDisplayBlock(itemId) || isCraftItem(itemId) ||
            itemId == kEnchantedBookShiftedId ||
+           itemId == kElytraShiftedId ||
+           itemId == kFireworkRocketShiftedId ||
            (itemId >= 2256 && itemId <= 2283);
 }
 
@@ -1074,6 +1174,10 @@ const char *translatedName(const std::string &key, bool spanish)
 {
     if (key == "enchanted_book")
         return spanish ? "Libro encantado" : "Enchanted Book";
+    if (key == "elytra")
+        return spanish ? "Élitros" : "Elytra";
+    if (key == "firework_rocket")
+        return spanish ? "Cohete de fuegos artificiales" : "Firework Rocket";
     for (int i = 0; i < kNewFeatureDefCount; ++i)
     {
         const NewFeatureDef &def = kNewFeatureDefs[i];

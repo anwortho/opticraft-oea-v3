@@ -43,6 +43,7 @@
 #include "ItemArmor.h"
 #include "ItemStack.h"
 #include "MathHelper.h"
+#include "NewFeatures.h"
 #include "platform/PlatformTuning.h"
 #include "Material.h"
 #include "NBTTagCompound.h"
@@ -1263,6 +1264,48 @@ void EntityPlayer::moveEntityWithHeading(float f, float f1)
 		EntityLiving::moveEntityWithHeading(f, f1);
 		motionY = previousMotionY * 0.6;
 		jumpMovementFactor = previousJumpMovementFactor;
+	}
+	else if (!onGround && !isInWater() && ridingEntity == nullptr && motionY < 0.05 && NewFeatures::isWearingElytra(this))
+	{
+		// Elytra gliding physics (gentle fall + pitch-to-speed conversion)
+		const double yawRad = static_cast<double>(rotationYaw) * 0.017453292519943295;
+		const double pitchRad = static_cast<double>(rotationPitch) * 0.017453292519943295;
+		const double cosPitch = std::cos(pitchRad);
+		const double lookX = -std::sin(yawRad) * cosPitch;
+		const double lookZ =  std::cos(yawRad) * cosPitch;
+
+		motionY += -0.06 + cosPitch * cosPitch * 0.045;
+		if (motionY < -0.55)
+			motionY = -0.55;
+
+		// Diving speeds up forward glide slightly
+		if (pitchRad > 0.0)
+		{
+			const double accel = std::sin(pitchRad) * 0.06;
+			motionX += lookX * accel;
+			motionZ += lookZ * accel;
+		}
+		else if (pitchRad < 0.0)
+		{
+			const double hSpeed = std::sqrt(motionX * motionX + motionZ * motionZ);
+			const double lift = hSpeed * (-std::sin(pitchRad)) * 0.04;
+			motionY += lift;
+		}
+
+		// Clamp max horizontal speed for PS2 chunk streaming stability
+		const double horiz = std::sqrt(motionX * motionX + motionZ * motionZ);
+		if (horiz > 1.8)
+		{
+			const double scale = 1.8 / horiz;
+			motionX *= scale;
+			motionZ *= scale;
+		}
+
+		motionX *= 0.99;
+		motionZ *= 0.99;
+		moveEntity(motionX, motionY, motionZ);
+		if (motionY > -0.5)
+			fallDistance = 0.0f;
 	}
 	else
 	{

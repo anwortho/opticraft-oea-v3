@@ -7,6 +7,7 @@ class Block;
 class CraftingManager;
 class Item;
 class RenderEngine;
+class EntityPlayer;
 class World;
 
 // The "New features" block set. The blocks are compiled into the engine; the
@@ -43,6 +44,9 @@ void addRecipes(CraftingManager *manager);
 bool available();
 int rawCopperItemId();
 int enchantedBookItemId();
+int elytraItemId();
+int fireworkRocketItemId();
+bool isWearingElytra(EntityPlayer *player);
 int textureId();
 int textureId2();
 // 26.3 merchant GUI atlas (assets/gui/merchant.png), or -1 when the pak
