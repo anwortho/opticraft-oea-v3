@@ -508,7 +508,7 @@ class Netty189PlayBridge(
                     writeStr125(d, name)
                     d.writeInt(x); d.writeInt(y); d.writeInt(z)
                     d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
-                    d.writeShort(if (isValidItem125(held)) held else 0)
+                    d.writeShort(if (held > 0) mapItem189To125(held, 0)[0] else 0)
                     sendToPs2(out.toByteArray())
                     UsbBridgeService.translatedPackets.incrementAndGet()
                     UsbBridgeService.addLog("لاعب/NPC: $name")
@@ -937,6 +937,64 @@ class Netty189PlayBridge(
         (id in 256..259) || id == 261 || (id in 267..279) || (id in 283..286) ||
         (id in 290..294) || (id in 298..317) || id == 346 || id == 359
 
+    private fun mapItem189To125(id: Int, damage: Int): IntArray {
+        // Already valid 1.2.5 block/item/disc
+        if (isValidItem125(id)) return intArrayOf(id, damage)
+        // Modern block held in inventory/hand -> reuse mapBlock189To125!
+        if (id in 1..255) {
+            val mapped = mapBlock189To125(id, damage and 0xF)
+            val mid = mapped ushr 4
+            val mm = mapped and 0xF
+            return intArrayOf(if (mid > 0) mid else 1, mm)
+        }
+        // Modern 1.8.9 items/tools -> closest valid 1.2.5 item so NOTHING vanishes in inventory/GUI!
+        return when (id) {
+            386 -> intArrayOf(340, 0) // Book and Quill -> Book
+            387 -> intArrayOf(340, 0) // Written Book -> Book
+            388 -> intArrayOf(264, 0) // Emerald -> Diamond
+            389 -> intArrayOf(321, 0) // Item Frame -> Painting
+            390 -> intArrayOf(336, 0) // Flower Pot -> Brick
+            391 -> intArrayOf(260, 0) // Carrot -> Apple
+            392 -> intArrayOf(297, 0) // Potato -> Bread
+            393 -> intArrayOf(364, 0) // Baked Potato -> Steak
+            394 -> intArrayOf(367, 0) // Poisonous Potato -> Rotten Flesh
+            395 -> intArrayOf(358, 0) // Empty Map -> Map
+            396 -> intArrayOf(322, 0) // Golden Carrot -> Golden Apple
+            397 -> intArrayOf(352, 0) // Skull -> Bone
+            398 -> intArrayOf(346, 0) // Carrot on a Stick -> Fishing Rod
+            399 -> intArrayOf(381, 0) // Nether Star -> Eye of Ender
+            400 -> intArrayOf(354, 0) // Pumpkin Pie -> Cake
+            401 -> intArrayOf(374, 0) // Firework Rocket -> Glass Bottle
+            402 -> intArrayOf(377, 0) // Firework Star -> Blaze Powder
+            403 -> intArrayOf(340, 0) // Enchanted Book -> Book
+            404 -> intArrayOf(356, 0) // Comparator -> Repeater
+            405 -> intArrayOf(336, 0) // Nether Brick -> Brick
+            406 -> intArrayOf(353, 0) // Nether Quartz -> Sugar
+            407 -> intArrayOf(328, 0) // TNT Minecart -> Minecart
+            408 -> intArrayOf(328, 0) // Hopper Minecart -> Minecart
+            409 -> intArrayOf(351, 6) // Prismarine Shard -> Cyan Dye
+            410 -> intArrayOf(348, 0) // Prismarine Crystals -> Glowstone Dust
+            411 -> intArrayOf(365, 0) // Raw Rabbit -> Raw Chicken
+            412 -> intArrayOf(366, 0) // Cooked Rabbit -> Cooked Chicken
+            413 -> intArrayOf(282, 0) // Rabbit Stew -> Mushroom Stew
+            414 -> intArrayOf(352, 0) // Rabbit's Foot -> Bone
+            415 -> intArrayOf(334, 0) // Rabbit Hide -> Leather
+            416 -> intArrayOf(280, 0) // Armor Stand -> Stick
+            417 -> intArrayOf(307, 0) // Iron Horse Armor -> Iron Chestplate
+            418 -> intArrayOf(315, 0) // Gold Horse Armor -> Gold Chestplate
+            419 -> intArrayOf(311, 0) // Diamond Horse Armor -> Diamond Chestplate
+            420 -> intArrayOf(287, 0) // Lead -> String
+            421 -> intArrayOf(339, 0) // Name Tag -> Paper
+            422 -> intArrayOf(328, 0) // Command Minecart -> Minecart
+            423 -> intArrayOf(319, 0) // Raw Mutton -> Raw Porkchop
+            424 -> intArrayOf(320, 0) // Cooked Mutton -> Cooked Porkchop
+            425 -> intArrayOf(323, 0) // Banner -> Sign
+            427, 428, 429, 430, 431 -> intArrayOf(324, 0) // Wood Doors -> Oak Door
+            2267 -> intArrayOf(2266, 0) // Disc wait -> Disc 11
+            else -> intArrayOf(339, 0) // Fallback Paper (keeps clickable server GUI buttons visible!)
+        }
+    }
+
     private fun convertSlot189To125(inp: DataInputStream): ByteArray {
         val out = ByteArrayOutputStream(8)
         val d = DataOutputStream(out)
@@ -951,15 +1009,17 @@ class Netty189PlayBridge(
         if (nextTag > 0) {
             skipNbtPayload(inp, nextTag)
         }
-        if (!isValidItem125(itemId)) {
-            // Prevent Packet::readItemStack throwing "Invalid item id in packet" on PS2
+        val mapped = mapItem189To125(itemId, damage)
+        val outId = mapped[0]
+        val outDmg = mapped[1]
+        if (!isValidItem125(outId)) {
             d.writeShort(-1)
             return out.toByteArray()
         }
-        d.writeShort(itemId)
+        d.writeShort(outId)
         d.writeByte(count)
-        d.writeShort(damage)
-        if (isNbtItem125(itemId)) {
+        d.writeShort(outDmg)
+        if (isNbtItem125(outId)) {
             d.writeShort(-1) // ONLY damageable/enchantable items carry an NBT short in 1.2.5
         }
         return out.toByteArray()
