@@ -9,6 +9,7 @@ import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import java.io.ByteArrayOutputStream
@@ -128,6 +129,7 @@ class UsbBridgeService : Service() {
     private val udpSockets = ConcurrentHashMap<Int, DatagramSocket>()
     private val pendingConns = ConcurrentHashMap<Int, PendingConn>()
     private val nettyBridges = ConcurrentHashMap<Int, Netty189PlayBridge>()
+    private var wakeLock: PowerManager.WakeLock? = null
     private val socketExecutors = ConcurrentHashMap<Int, ExecutorService>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -136,6 +138,16 @@ class UsbBridgeService : Service() {
         super.onCreate()
         instance = this
         createNotificationChannel()
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OEA:Ps2UsbBridgeWakeLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                addLog("WakeLock: مفعّل (البقاء مستيقظاً)")
+            }
+        } catch (_: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -551,6 +563,10 @@ class UsbBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+        } catch (_: Exception) {}
         stopBridge()
         pool.shutdownNow()
         if (instance === this) instance = null
@@ -570,7 +586,7 @@ class UsbBridgeService : Service() {
 
     private fun buildNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("OEA v2.8 — OptiCraft PS2 Bridge")
+            .setContentTitle("OEA v3.2 — OptiCraft PS2 Bridge")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)

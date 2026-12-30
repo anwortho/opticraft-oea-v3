@@ -38,6 +38,8 @@ class Netty189PlayBridge(
 
     private val c2sBuf = ByteArrayOutputStream(2048)
     private val c2sLock = Any()
+    private val lastLookMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    private val lastHeadMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val uuidToName = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile private var compressionThreshold = -1
@@ -427,12 +429,13 @@ class Netty189PlayBridge(
                     sendToPs2(encode125StringPacket(0x03, text))
                 }
             }
-            0x03 -> { // Time
+            0x03 -> { // Time (1.8+ sends negative timeOfDay when doDaylightCycle=false)
                 r.readLong() // world age
-                val time = r.readLong()
+                val rawTime = r.readLong()
+                val safeTime = if (rawTime < 0L) -rawTime else rawTime
                 val out = ByteArrayOutputStream(9)
                 val d = DataOutputStream(out)
-                d.writeByte(0x04); d.writeLong(time)
+                d.writeByte(0x04); d.writeLong(safeTime)
                 sendToPs2(out.toByteArray())
             }
             0x05 -> { // Spawn Position
@@ -559,7 +562,21 @@ class Netty189PlayBridge(
                     sendToPs2(out.toByteArray())
                 }
             }
-            0x16 -> { // Entity Look -> dropped to reduce PS2 lobby lag
+            0x16 -> { // Entity Look -> 1.2.5 0x20 (throttled per entity for smooth NPC rotation)
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val yaw = r.readByte(); val pitch = r.readByte()
+                    val now = System.currentTimeMillis()
+                    val prev = lastLookMs[eeid] ?: 0L
+                    if (now - prev >= 150L) {
+                        lastLookMs[eeid] = now
+                        val out = ByteArrayOutputStream(7)
+                        val d = DataOutputStream(out)
+                        d.writeByte(0x20); d.writeInt(eeid)
+                        d.writeByte(yaw.toInt()); d.writeByte(pitch.toInt())
+                        sendToPs2(out.toByteArray())
+                    }
+                }
             }
             0x17 -> { // Entity Look & Rel Move -> 0x21
                 if (UsbBridgeService.translateEntities.get()) {
@@ -587,7 +604,20 @@ class Netty189PlayBridge(
                     sendToPs2(out.toByteArray())
                 }
             }
-            0x19 -> { // Entity Head Look -> dropped to reduce PS2 lobby lag
+            0x19 -> { // Entity Head Look -> 1.2.5 0x23 (throttled per entity for NPC head turning)
+                if (UsbBridgeService.translateEntities.get()) {
+                    val eeid = readVarInt(r)
+                    val headYaw = r.readByte()
+                    val now = System.currentTimeMillis()
+                    val prev = lastHeadMs[eeid] ?: 0L
+                    if (now - prev >= 150L) {
+                        lastHeadMs[eeid] = now
+                        val out = ByteArrayOutputStream(6)
+                        val d = DataOutputStream(out)
+                        d.writeByte(0x23); d.writeInt(eeid); d.writeByte(headYaw.toInt())
+                        sendToPs2(out.toByteArray())
+                    }
+                }
             }
             0x1A -> { // Entity Status (hurt/death flash) -> 0x26
                 if (UsbBridgeService.translateEntities.get()) {
