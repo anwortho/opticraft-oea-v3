@@ -46,7 +46,13 @@ int rawCopperItemId();
 int enchantedBookItemId();
 int elytraItemId();
 int fireworkRocketItemId();
+bool isSpearItem(int itemId);
 bool isWearingElytra(EntityPlayer *player);
+bool isElytraGliding();
+void setElytraGliding(bool gliding);
+int getFireworkBoostTicks();
+void setFireworkBoostTicks(int ticks);
+void startFireworkBoost(int ticks);
 int textureId();
 int textureId2();
 // 26.3 merchant GUI atlas (assets/gui/merchant.png), or -1 when the pak

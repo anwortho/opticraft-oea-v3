@@ -1256,6 +1256,12 @@ void EntityPlayer::moveEntityWithHeading(float f, float f1)
 	double d  = posX;
 	double d1 = posY;
 	double d2 = posZ;
+	if (onGround || isInWater() || ridingEntity != nullptr || capabilities.isFlying || !NewFeatures::isWearingElytra(this))
+	{
+		if (NewFeatures::isElytraGliding())
+			NewFeatures::setElytraGliding(false);
+	}
+
 	if (capabilities.isFlying)
 	{
 		const double previousMotionY = motionY;
@@ -1265,47 +1271,60 @@ void EntityPlayer::moveEntityWithHeading(float f, float f1)
 		motionY = previousMotionY * 0.6;
 		jumpMovementFactor = previousJumpMovementFactor;
 	}
-	else if (!onGround && !isInWater() && ridingEntity == nullptr && motionY < 0.05 && NewFeatures::isWearingElytra(this))
+	else if (NewFeatures::isElytraGliding())
 	{
-		// Elytra gliding physics (gentle fall + pitch-to-speed conversion)
 		const double yawRad = static_cast<double>(rotationYaw) * 0.017453292519943295;
 		const double pitchRad = static_cast<double>(rotationPitch) * 0.017453292519943295;
 		const double cosPitch = std::cos(pitchRad);
 		const double lookX = -std::sin(yawRad) * cosPitch;
+		const double lookY = -std::sin(pitchRad);
 		const double lookZ =  std::cos(yawRad) * cosPitch;
 
-		motionY += -0.06 + cosPitch * cosPitch * 0.045;
-		if (motionY < -0.55)
-			motionY = -0.55;
-
-		// Diving speeds up forward glide slightly
-		if (pitchRad > 0.0)
+		const int boost = NewFeatures::getFireworkBoostTicks();
+		if (boost > 0)
 		{
-			const double accel = std::sin(pitchRad) * 0.06;
-			motionX += lookX * accel;
-			motionZ += lookZ * accel;
-		}
-		else if (pitchRad < 0.0)
-		{
-			const double hSpeed = std::sqrt(motionX * motionX + motionZ * motionZ);
-			const double lift = hSpeed * (-std::sin(pitchRad)) * 0.04;
-			motionY += lift;
-		}
-
-		// Clamp max horizontal speed for PS2 chunk streaming stability
-		const double horiz = std::sqrt(motionX * motionX + motionZ * motionZ);
-		if (horiz > 1.8)
-		{
-			const double scale = 1.8 / horiz;
-			motionX *= scale;
-			motionZ *= scale;
-		}
-
-		motionX *= 0.99;
-		motionZ *= 0.99;
-		moveEntity(motionX, motionY, motionZ);
-		if (motionY > -0.5)
+			// Continuous firework rocket propulsion toward look vector (sky or forward)
+			NewFeatures::setFireworkBoostTicks(boost - 1);
+			motionX = motionX * 0.55 + lookX * 0.85;
+			motionY = motionY * 0.55 + lookY * 0.85 + 0.02;
+			motionZ = motionZ * 0.55 + lookZ * 0.85;
 			fallDistance = 0.0f;
+		}
+		else
+		{
+			// Gentle slow descent gliding when rocket expires
+			motionY += -0.045 + cosPitch * cosPitch * 0.036;
+			if (motionY < -0.35)
+				motionY = -0.35;
+
+			if (pitchRad > 0.0)
+			{
+				const double accel = std::sin(pitchRad) * 0.05;
+				motionX += lookX * accel;
+				motionZ += lookZ * accel;
+			}
+			else if (pitchRad < 0.0)
+			{
+				const double hSpeed = std::sqrt(motionX * motionX + motionZ * motionZ);
+				motionY += hSpeed * (-std::sin(pitchRad)) * 0.035;
+			}
+
+			motionX *= 0.985;
+			motionZ *= 0.985;
+			if (motionY > -0.4)
+				fallDistance = 0.0f;
+		}
+
+		// Cap horizontal speed for smooth PS2 chunk streaming
+		const double horiz = std::sqrt(motionX * motionX + motionZ * motionZ);
+		if (horiz > 1.75)
+		{
+			const double s = 1.75 / horiz;
+			motionX *= s;
+			motionZ *= s;
+		}
+
+		moveEntity(motionX, motionY, motionZ);
 	}
 	else
 	{

@@ -83,14 +83,32 @@ Item *s_craftItems[kNewFeatureCraftItemCount] = {};
 Item *s_enchantedBook = nullptr;
 Item *s_elytra = nullptr;
 Item *s_fireworkRocket = nullptr;
+Item *s_woodenSpear = nullptr;
+Item *s_stoneSpear = nullptr;
+Item *s_ironSpear = nullptr;
+Item *s_goldenSpear = nullptr;
+Item *s_diamondSpear = nullptr;
+bool s_elytraGliding = false;
+int s_fireworkBoostTicks = 0;
+
 constexpr int kEnchantedBookRawId = 2055;
 constexpr int kEnchantedBookShiftedId = 256 + kEnchantedBookRawId;
 constexpr int kElytraRawId = 2056;
 constexpr int kElytraShiftedId = 256 + kElytraRawId;
 constexpr int kFireworkRocketRawId = 2057;
 constexpr int kFireworkRocketShiftedId = 256 + kFireworkRocketRawId;
-constexpr double kNfPi = 3.14159265358979323846;
-constexpr double kNfDegToRad = kNfPi / 180.0;
+constexpr int kWoodenSpearRawId = 2058;
+constexpr int kStoneSpearRawId = 2059;
+constexpr int kIronSpearRawId = 2060;
+constexpr int kGoldenSpearRawId = 2061;
+constexpr int kDiamondSpearRawId = 2062;
+constexpr int kWoodenSpearShiftedId = 256 + kWoodenSpearRawId;
+constexpr int kStoneSpearShiftedId = 256 + kStoneSpearRawId;
+constexpr int kIronSpearShiftedId = 256 + kIronSpearRawId;
+constexpr int kGoldenSpearShiftedId = 256 + kGoldenSpearRawId;
+constexpr int kDiamondSpearShiftedId = 256 + kDiamondSpearRawId;
+constexpr int kCopperSpearShiftedId = 256 + 2042;
+constexpr int kNetheriteSpearShiftedId = 256 + 2054;
 
 class ItemEnchantedBook : public Item
 {
@@ -117,7 +135,8 @@ public:
     {
         setMaxStackSize(1);
         setMaxDamage(432);
-        setIconCoord(0, 1);
+        setTextureFile("/newfeatures_items.png");
+        setIconIndex(57);
         setItemName("elytra");
     }
 };
@@ -129,7 +148,8 @@ public:
         : Item(id)
     {
         setMaxStackSize(64);
-        setIconCoord(14, 2);
+        setTextureFile("/newfeatures_items.png");
+        setIconIndex(58);
         setItemName("firework_rocket");
     }
 
@@ -138,26 +158,13 @@ public:
         if (player == nullptr || itemstack == nullptr)
             return itemstack;
 
-        // Firework boost while gliding with Elytra
-        if (!player->onGround && !player->isInWater() && NewFeatures::isWearingElytra(player))
+        // Official-style firework boost: triggers continuous boost while gliding with Elytra
+        if (!player->onGround && !player->isInWater() && NewFeatures::isWearingElytra(player) && NewFeatures::isElytraGliding())
         {
-            const double yawRad = static_cast<double>(player->rotationYaw) * kNfDegToRad;
-            const double pitchRad = static_cast<double>(player->rotationPitch) * kNfDegToRad;
-            const double cosPitch = std::cos(pitchRad);
-
-            const double dirX = -std::sin(yawRad) * cosPitch;
-            const double dirY = -std::sin(pitchRad);
-            const double dirZ =  std::cos(yawRad) * cosPitch;
-
-            player->motionX = player->motionX * 0.35 + dirX * 1.35;
-            player->motionY = player->motionY * 0.35 + dirY * 1.05 + 0.08;
-            player->motionZ = player->motionZ * 0.35 + dirZ * 1.35;
+            NewFeatures::startFireworkBoost(28);
             player->fallDistance = 0.0f;
-
             if (!player->capabilities.isCreativeMode)
-            {
                 --itemstack->stackSize;
-            }
         }
         return itemstack;
     }
@@ -650,11 +657,30 @@ void registerItems()
     if (s_enchantedBook == nullptr)
         s_enchantedBook = new ItemEnchantedBook(kEnchantedBookRawId);
 
-    // Elytra & Firework Rocket (registered without touching Makefile)
+    // Elytra & Firework Rocket with original 16x16 icons inside newfeatures_items.png
     if (s_elytra == nullptr)
         s_elytra = new ItemElytra(kElytraRawId);
     if (s_fireworkRocket == nullptr)
         s_fireworkRocket = new ItemFireworkRocket(kFireworkRocketRawId);
+
+    // All remaining Spear tiers (Wood, Stone, Iron, Gold, Diamond)
+    auto makeSpear = [](int rawId, EnumToolMaterial mat, int icon, const char *key) -> Item * {
+        Item *it = new ItemSpear(rawId, mat);
+        it->setTextureFile("/newfeatures_items.png");
+        it->setIconIndex(icon);
+        it->setItemName(key);
+        return it;
+    };
+    if (s_woodenSpear == nullptr)
+        s_woodenSpear = makeSpear(kWoodenSpearRawId, EnumToolMaterial::WOOD, 59, "wooden_spear");
+    if (s_stoneSpear == nullptr)
+        s_stoneSpear = makeSpear(kStoneSpearRawId, EnumToolMaterial::STONE, 60, "stone_spear");
+    if (s_ironSpear == nullptr)
+        s_ironSpear = makeSpear(kIronSpearRawId, EnumToolMaterial::IRON, 61, "iron_spear");
+    if (s_goldenSpear == nullptr)
+        s_goldenSpear = makeSpear(kGoldenSpearRawId, EnumToolMaterial::GOLD, 62, "golden_spear");
+    if (s_diamondSpear == nullptr)
+        s_diamondSpear = makeSpear(kDiamondSpearRawId, EnumToolMaterial::EMERALD, 63, "diamond_spear");
 
     // Main copper/netherite items. The internal ids are above the bed/sign
     // range, so their shifted item ids do not collide with vanilla items.
@@ -847,7 +873,19 @@ void addRecipes(CraftingManager *manager)
         FurnaceRecipes::smelting()->addSmelting(rawCopper->shiftedIndex, new ItemStack(copperIngot));
     if (Block::oreCopper != nullptr && copperIngot != nullptr)
         FurnaceRecipes::smelting()->addSmelting(Block::oreCopper->blockID, new ItemStack(copperIngot));
-    // Enchanted Book recipes (survival-accessible with real enchantments).
+    // Spear recipes for all classic ore tiers
+    if (s_woodenSpear != nullptr && Block::planks != nullptr)
+        manager->addRecipe(new ItemStack(s_woodenSpear, 1), { "  X", " # ", "#  ", 'X', Block::planks, '#', Item::stick });
+    if (s_stoneSpear != nullptr && Block::cobblestone != nullptr)
+        manager->addRecipe(new ItemStack(s_stoneSpear, 1), { "  X", " # ", "#  ", 'X', Block::cobblestone, '#', Item::stick });
+    if (s_ironSpear != nullptr && Item::ingotIron != nullptr)
+        manager->addRecipe(new ItemStack(s_ironSpear, 1), { "  X", " # ", "#  ", 'X', Item::ingotIron, '#', Item::stick });
+    if (s_goldenSpear != nullptr && Item::ingotGold != nullptr)
+        manager->addRecipe(new ItemStack(s_goldenSpear, 1), { "  X", " # ", "#  ", 'X', Item::ingotGold, '#', Item::stick });
+    if (s_diamondSpear != nullptr && Item::diamond != nullptr)
+        manager->addRecipe(new ItemStack(s_diamondSpear, 1), { "  X", " # ", "#  ", 'X', Item::diamond, '#', Item::stick });
+
+    // Enchanted Book recipes
     if (s_enchantedBook != nullptr && Item::book != nullptr)
     {
         if (Enchantment::lunge != nullptr && Item::feather != nullptr)
@@ -872,13 +910,9 @@ void addRecipes(CraftingManager *manager)
 
     // Elytra & Firework Rocket survival recipes
     if (s_elytra != nullptr && Item::leather != nullptr && Item::feather != nullptr)
-    {
         manager->addRecipe(new ItemStack(s_elytra, 1), { "L L", "LFL", "F F", 'L', Item::leather, 'F', Item::feather });
-    }
     if (s_fireworkRocket != nullptr && Item::paper != nullptr && Item::gunpowder != nullptr)
-    {
         manager->addShapelessRecipe(new ItemStack(s_fireworkRocket, 3), { Item::paper, Item::gunpowder });
-    }
 
     if (ancientDebris != nullptr && netheriteScrap != nullptr)
         FurnaceRecipes::smelting()->addSmelting(ancientDebris->blockID, new ItemStack(netheriteScrap));
@@ -910,12 +944,51 @@ int fireworkRocketItemId()
     return s_fireworkRocket != nullptr ? s_fireworkRocket->shiftedIndex : kFireworkRocketShiftedId;
 }
 
+bool isSpearItem(int itemId)
+{
+    return itemId == kCopperSpearShiftedId ||
+           itemId == kNetheriteSpearShiftedId ||
+           itemId == kWoodenSpearShiftedId ||
+           itemId == kStoneSpearShiftedId ||
+           itemId == kIronSpearShiftedId ||
+           itemId == kGoldenSpearShiftedId ||
+           itemId == kDiamondSpearShiftedId;
+}
+
 bool isWearingElytra(EntityPlayer *player)
 {
     if (player == nullptr || player->inventory == nullptr)
         return false;
     ItemStack *chest = player->inventory->armorItemInSlot(2);
     return chest != nullptr && chest->itemID == kElytraShiftedId;
+}
+
+bool isElytraGliding()
+{
+    return s_elytraGliding;
+}
+
+void setElytraGliding(bool gliding)
+{
+    s_elytraGliding = gliding;
+    if (!gliding)
+        s_fireworkBoostTicks = 0;
+}
+
+int getFireworkBoostTicks()
+{
+    return s_fireworkBoostTicks;
+}
+
+void setFireworkBoostTicks(int ticks)
+{
+    s_fireworkBoostTicks = ticks > 0 ? ticks : 0;
+}
+
+void startFireworkBoost(int ticks)
+{
+    if (ticks > s_fireworkBoostTicks)
+        s_fireworkBoostTicks = ticks;
 }
 
 int textureId()
@@ -1167,17 +1240,20 @@ bool isNewFeatureItem(int itemId)
            itemId == kEnchantedBookShiftedId ||
            itemId == kElytraShiftedId ||
            itemId == kFireworkRocketShiftedId ||
+           isSpearItem(itemId) ||
            (itemId >= 2256 && itemId <= 2283);
 }
 
 const char *translatedName(const std::string &key, bool spanish)
 {
-    if (key == "enchanted_book")
-        return spanish ? "Libro encantado" : "Enchanted Book";
-    if (key == "elytra")
-        return spanish ? "Élitros" : "Elytra";
-    if (key == "firework_rocket")
-        return spanish ? "Cohete de fuegos artificiales" : "Firework Rocket";
+    if (key == "enchanted_book") return spanish ? "Libro encantado" : "Enchanted Book";
+    if (key == "elytra") return spanish ? "Élitros" : "Elytra";
+    if (key == "firework_rocket") return spanish ? "Cohete de fuegos artificiales" : "Firework Rocket";
+    if (key == "wooden_spear") return spanish ? "Lanza de madera" : "Wooden Spear";
+    if (key == "stone_spear") return spanish ? "Lanza de piedra" : "Stone Spear";
+    if (key == "iron_spear") return spanish ? "Lanza de hierro" : "Iron Spear";
+    if (key == "golden_spear") return spanish ? "Lanza de oro" : "Golden Spear";
+    if (key == "diamond_spear") return spanish ? "Lanza de diamante" : "Diamond Spear";
     for (int i = 0; i < kNewFeatureDefCount; ++i)
     {
         const NewFeatureDef &def = kNewFeatureDefs[i];

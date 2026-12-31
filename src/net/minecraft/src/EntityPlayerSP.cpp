@@ -5,6 +5,7 @@
 #include "GuiIngame.h"
 #include "Material.h"
 #include "MathHelper.h"
+#include "NewFeatures.h"
 #include "Minecraft.h"
 #include "MovementInput.h"
 #include "PlayerController.h"
@@ -384,6 +385,13 @@ void EntityPlayerSP::onLivingUpdate()
 		(movementInput->moveForward < sprintThreshold || isCollidedHorizontally || !hasFoodForSprinting))
 	{
 		setSprinting(false);
+	}
+
+	// Official Elytra trigger: press Jump again while airborne to start/stop gliding
+	if (movementInput != nullptr && !capabilities.isFlying && !onGround && !isInWater() &&
+		ridingEntity == nullptr && !wasJumping && movementInput->jump && NewFeatures::isWearingElytra(this))
+	{
+		NewFeatures::setElytraGliding(!NewFeatures::isElytraGliding());
 	}
 
 	if (movementInput != nullptr && capabilities.allowFlying && !wasJumping && movementInput->jump)

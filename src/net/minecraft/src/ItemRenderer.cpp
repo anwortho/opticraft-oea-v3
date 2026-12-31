@@ -431,6 +431,16 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
                 renderRotate(30.0f, 0.0f, 1.0f, 0.0f);
                 renderRotate(-80.0f, 1.0f, 0.0f, 0.0f);
                 renderRotate(60.0f, 0.0f, 1.0f, 0.0f);
+            } else if (action == EnumAction::bow && NewFeatures::isSpearItem(itemstack->itemID)) {
+                // Extend the spear FORWARD (couched lance stance) instead of pulling back like a bow
+                float holdTicks = static_cast<float>(itemstack->getMaxItemUseDuration()) -
+                                  (static_cast<float>(player->getItemInUseCount()) - partialTick + 1.0f);
+                float thrust = holdTicks / 8.0f;
+                if (thrust > 1.0f) thrust = 1.0f;
+                if (thrust < 0.0f) thrust = 0.0f;
+                renderTranslate(-0.18f * thrust, 0.04f * thrust, -0.58f * thrust);
+                renderRotate(52.0f * thrust, 1.0f, 0.0f, 0.0f);
+                renderRotate(-12.0f * thrust, 0.0f, 1.0f, 0.0f);
             } else if (action == EnumAction::bow) {
                 renderRotate(-18.0f, 0.0f, 0.0f, 1.0f);
                 renderRotate(-12.0f, 0.0f, 1.0f, 0.0f);
